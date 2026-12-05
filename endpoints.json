@@ -1,8 +1,8 @@
 {
   "avatar_ops_url": "https://delayed-focuses-bestsellers-dish.trycloudflare.com",
-  "nifty_analyzer_url": "https://hose-dan-silly-widely.trycloudflare.com",
+  "nifty_analyzer_url": "https://markets-specifications-adjacent-revolution.trycloudflare.com",
   "host_daemon_url": "https://deny-muslim-seems-stronger.trycloudflare.com",
-  "vitals": {"status": "online", "device": "Samsung Galaxy Z Fold3 5G (SM-F926N)", "battery": {"capacity_pct": 79, "status": "DISCHARGING", "temperature_c": 28.9, "is_ac_power": false}, "memory": {"total_mb": 11357, "used_mb": 6719, "free_mb": 4638, "used_pct": 59.2}, "system": {"uptime_seconds": 262536, "uptime_display": "3d 0h 55m"}, "services": {"nifty_analyzer": {"port": 5001, "alive": true, "tcp_alive": true, "http_status": 200}, "avatar_ops": {"port": 8080, "alive": true, "tcp_alive": true, "http_status": 200}, "watchdog": {"alive": true}}, "warning": null, "sources": {"battery": "real", "battery_via": "termux-api", "memory": "real", "uptime": "real"}, "timestamp": 1796457132},
+  "vitals": {"status": "online", "device": "Samsung Galaxy Z Fold3 5G (SM-F926N)", "battery": {"capacity_pct": 60, "status": "DISCHARGING", "temperature_c": 27.4, "is_ac_power": false}, "memory": {"total_mb": 11357, "used_mb": 7159, "free_mb": 4198, "used_pct": 63.0}, "system": {"uptime_seconds": 273531, "uptime_display": "3d 3h 58m"}, "services": {"nifty_analyzer": {"port": 5001, "alive": true, "tcp_alive": true, "http_status": 200}, "avatar_ops": {"port": 8080, "alive": true, "tcp_alive": true, "http_status": 200}, "watchdog": {"alive": true}}, "warning": null, "sources": {"battery": "real", "battery_via": "termux-api", "memory": "real", "uptime": "real"}, "timestamp": 1796468126},
   "host": "Samsung Galaxy Z Fold3 5G (SM-F926N) - 24/7 Cloud Host",
-  "updated_at": "2026-12-05 13:22:11 IST"
+  "updated_at": "2026-12-05 16:25:25 IST"
 }
