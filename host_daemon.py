@@ -593,7 +593,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
             return
         action = payload.get("action", "")
         if action == "restart_nifty":
-            _pkill("gunicorn")
+            _pkill(r"^\./\.venv_linux/bin/.*gunicorn")
             verified = _poll_service("nifty_analyzer")
             self._send(200 if verified else 502, {
                 "status": "ok" if verified else "error",
@@ -602,7 +602,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": verified,
             })
         elif action == "restart_avatar":
-            _pkill("server.py")
+            _pkill(r"^\./\.venv_linux/bin/python3 server\.py")
             verified = _poll_service("avatar_ops")
             self._send(200 if verified else 502, {
                 "status": "ok" if verified else "error",
@@ -611,7 +611,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": verified,
             })
         elif action == "recycle_tunnels":
-            _pkill("cloudflared tunnel")
+            _pkill(r"^cloudflared tunnel")
             self._send(200, {
                 "status": "ok",
                 "action": action,

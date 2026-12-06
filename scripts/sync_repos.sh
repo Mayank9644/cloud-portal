@@ -105,17 +105,17 @@ PYMERGE
         fi
         if echo "$changed_files" | grep -qE "^(host_daemon\.py|scripts/)"; then
             needs_restart=1
-            nohup bash -c "sleep 2; pkill -f 'cloud-portal/host_daemon.py'" >/dev/null 2>&1 &
+            nohup bash -c "sleep 2; pkill -f 'host_daemon\.py$'" >/dev/null 2>&1 &
         fi
     elif [ "$name" = "nifty-analyzer" ]; then
         if echo "$changed_files" | grep -qE "^(app\.py|config\.py|requirements\.txt|analysis/|data/[^/]+\.py|templates/|static/)"; then
             needs_restart=1
-            pkill -f "gunicorn app:app" 2>/dev/null || true
+            pkill -f "^\./\.venv_linux/bin/.*gunicorn" 2>/dev/null || true
         fi
     elif [ "$name" = "avatar-ops" ]; then
         if echo "$changed_files" | grep -qE "^(server\.py|config\.py|requirements\.txt|engine/|static/|data/queue\.json|data/avatars\.json|WEEK_.*\.md)"; then
             needs_restart=1
-            pkill -f "apps/avatar-ops.*server\.py" 2>/dev/null || true
+            pkill -f "^\./\.venv_linux/bin/python3 server\.py" 2>/dev/null || true
         fi
     fi
 
