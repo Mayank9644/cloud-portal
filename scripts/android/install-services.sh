@@ -26,8 +26,8 @@ fi
 mkdir -p "$HOME_DIR/apps/logs"
 
 make_service() {
-    # $1 name, $2 exec line, $3 optional log file path
-    local name="$1" line="$2" logfile="${3:-}"
+    # $1 name, $2 exec line, $3 optional log file path, $4 optional mode (e.g. "proot")
+    local name="$1" line="$2" logfile="${3:-}" mode="${4:-}"
     local dir="$SERVICE_ROOT/$name"
     rm -rf "$dir/log"
     mkdir -p "$dir"
@@ -46,6 +46,33 @@ make_service() {
         echo "exec $line"
     } > "$dir/run"
     chmod +x "$dir/run"
+    if [ "$mode" = "proot" ]; then
+        mkdir -p "$dir/control"
+        cat > "$dir/control/t" <<'CTRL_EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+# proot ignores SIGTERM; forward TERM to guest child so proot --kill-on-exit stops cleanly.
+SV_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PROOT_PID="$(cat "$SV_DIR/supervise/pid" 2>/dev/null || true)"
+[ -n "$PROOT_PID" ] || exit 1
+CHILDREN="$(pgrep -P "$PROOT_PID" 2>/dev/null || true)"
+for cpid in $CHILDREN; do
+    kill -TERM "$cpid" 2>/dev/null || true
+done
+for _ in 1 2 3 4 5 6 7 8 9; do
+    kill -0 "$PROOT_PID" 2>/dev/null || exit 0
+    sleep 0.5
+done
+for cpid in $CHILDREN; do
+    pkill -KILL -P "$cpid" 2>/dev/null || true
+    kill -KILL "$cpid" 2>/dev/null || true
+done
+kill -KILL "$PROOT_PID" 2>/dev/null || true
+exit 0
+CTRL_EOF
+        chmod +x "$dir/control/t"
+    else
+        rm -f "$dir/control/t"
+    fi
     echo "created service: $name"
 }
 
@@ -61,12 +88,14 @@ make_service cloudhost-sync \
     "$HOME_DIR/apps/logs/github_sync.log"
 
 make_service avatar-ops \
-    "proot-distro login ubuntu --shared-tmp -- bash -c 'set -a; [ -f $HOME_DIR/apps/local.env ] && . $HOME_DIR/apps/local.env; [ -f $APP_DIR/scripts/local.env ] && . $APP_DIR/scripts/local.env; set +a; cd $HOME_DIR/apps/avatar-ops && TZ=Asia/Kolkata AVATAR_OPS_PORT=8080 ./.venv_linux/bin/python3 server.py'" \
-    "$HOME_DIR/apps/logs/avatar-ops.log"
+    "proot-distro login ubuntu --shared-tmp -- bash -c 'set -a; [ -f $HOME_DIR/apps/local.env ] && . $HOME_DIR/apps/local.env; [ -f $APP_DIR/scripts/local.env ] && . $APP_DIR/scripts/local.env; set +a; cd $HOME_DIR/apps/avatar-ops && TZ=Asia/Kolkata AVATAR_OPS_PORT=8080 exec ./.venv_linux/bin/python3 server.py'" \
+    "$HOME_DIR/apps/logs/avatar-ops.log" \
+    "proot"
 
 make_service nifty-analyzer \
-    "proot-distro login ubuntu --shared-tmp -- bash -c 'set -a; [ -f $HOME_DIR/apps/local.env ] && . $HOME_DIR/apps/local.env; [ -f $APP_DIR/scripts/local.env ] && . $APP_DIR/scripts/local.env; set +a; cd $HOME_DIR/apps/nifty-analyzer && TZ=Asia/Kolkata OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES TRUST_PROXY=1 ./.venv_linux/bin/python3 -m gunicorn app:app --workers 1 --threads 8 --timeout 180 --graceful-timeout 30 --keep-alive 5 --max-requests 1200 --max-requests-jitter 120 --bind 127.0.0.1:5001'" \
-    "$HOME_DIR/apps/logs/nifty-analyzer.log"
+    "proot-distro login ubuntu --shared-tmp -- bash -c 'set -a; [ -f $HOME_DIR/apps/local.env ] && . $HOME_DIR/apps/local.env; [ -f $APP_DIR/scripts/local.env ] && . $APP_DIR/scripts/local.env; set +a; cd $HOME_DIR/apps/nifty-analyzer && TZ=Asia/Kolkata OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES TRUST_PROXY=1 exec ./.venv_linux/bin/python3 -m gunicorn app:app --workers 1 --threads 8 --timeout 180 --graceful-timeout 5 --keep-alive 5 --max-requests 1200 --max-requests-jitter 120 --bind 127.0.0.1:5001'" \
+    "$HOME_DIR/apps/logs/nifty-analyzer.log" \
+    "proot"
 
 if [ "$TUNNEL_MODE" = "named" ]; then
     make_service tunnel-named "bash $APP_DIR/scripts/run_named_tunnel.sh"
