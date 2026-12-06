@@ -20,7 +20,10 @@ done
 {
     echo "[$(date)] boot-cloudhost: wake-lock acquired"
     if command -v sv >/dev/null 2>&1 && [ -d "$SVDIR/cloudhost-daemon" ]; then
-        if ! pgrep -x runsvdir >/dev/null 2>&1 && command -v service-daemon >/dev/null 2>&1; then
+        if ! sv status "$SVDIR/cloudhost-daemon" >/dev/null 2>&1 \
+            && ! { [ -s "$PREFIX/var/run/service-daemon.pid" ] && kill -0 "$(cat "$PREFIX/var/run/service-daemon.pid" 2>/dev/null)" 2>/dev/null; } \
+            && ! pgrep -f '/bin/runsvdir ' >/dev/null 2>&1 \
+            && command -v service-daemon >/dev/null 2>&1; then
             service-daemon start || true
             sleep 2
         fi

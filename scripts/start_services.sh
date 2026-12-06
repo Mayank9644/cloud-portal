@@ -50,7 +50,15 @@ echo "[$(date)] Initializing 24/7 Cloud Host Supervisor on Samsung Galaxy Z Fold
 
 PREFIX_DIR="${PREFIX:-/data/data/com.termux/files/usr}"
 export SVDIR="${SVDIR:-$PREFIX_DIR/var/service}"
-if command -v sv >/dev/null 2>&1 && [ -d "$SVDIR/cloudhost-daemon/supervise" ] && pgrep -x runsvdir >/dev/null 2>&1; then
+_runit_active=0
+if command -v sv >/dev/null 2>&1 && [ -d "$SVDIR/cloudhost-daemon" ]; then
+    if sv status "$SVDIR/cloudhost-daemon" >/dev/null 2>&1 \
+        || { [ -s "$PREFIX_DIR/var/run/service-daemon.pid" ] && kill -0 "$(cat "$PREFIX_DIR/var/run/service-daemon.pid" 2>/dev/null)" 2>/dev/null; } \
+        || pgrep -f '/bin/runsvdir ' >/dev/null 2>&1; then
+        _runit_active=1
+    fi
+fi
+if [ "$_runit_active" -eq 1 ]; then
     tmux kill-session -t cloudhost 2>/dev/null || true
     for svc in cloudhost-daemon avatar-ops nifty-analyzer cloudhost-sync cloudhost-watchdog; do
         [ -d "$SVDIR/$svc" ] && sv restart "$svc" >/dev/null 2>&1 || true
