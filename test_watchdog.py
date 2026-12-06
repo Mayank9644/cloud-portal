@@ -96,6 +96,7 @@ class TestWatchdogProbe(unittest.TestCase):
             src = f.read()
         self.assertIn("daemon", src)
         self.assertIn("8088", src)
+        self.assertIn("^cloudflared tunnel.*127\\.0\\.0\\.1:", src)
 
     def test_portal_lock_acquire_and_stale_recovery(self):
         import tempfile, time

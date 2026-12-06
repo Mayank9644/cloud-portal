@@ -139,7 +139,7 @@ recycle_service() {
     local svc="$1" port
     if [ "$svc" = "nifty" ]; then port=5001; elif [ "$svc" = "daemon" ]; then port=8088; else port=8080; fi
     log_msg "[Watcher-Healer] Recycling ONLY the $svc tunnel (port $port) after sustained failure."
-    pkill -f "127.0.0.1:$port" 2>/dev/null || true
+    pkill -f "^cloudflared tunnel.*127\.0\.0\.1:$port" 2>/dev/null || true
     : > "$LOG_DIR/tunnel-$svc.log"
     : > "$LOG_DIR/tunnel-$svc.log.cf"
 }
