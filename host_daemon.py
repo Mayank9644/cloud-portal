@@ -331,12 +331,23 @@ def _fetch_local_json(url, timeout=0.6):
         return None
 
 
+_TELEMETRY_CACHE = {"ts": 0.0, "avatar_ops": None, "nifty_analyzer": None}
+
+
 def get_app_telemetry(services=None):
     """Collect lightweight non-sensitive status summaries from running apps."""
     services = services or {}
+    now = time.time()
+    av_alive = bool(services.get("avatar_ops", {}).get("alive"))
+    nf_alive = bool(services.get("nifty_analyzer", {}).get("alive"))
+    if (now - _TELEMETRY_CACHE["ts"]) < 20.0 and (not av_alive or _TELEMETRY_CACHE["avatar_ops"] is not None):
+        return {
+            "avatar_ops": _TELEMETRY_CACHE["avatar_ops"] if av_alive else None,
+            "nifty_analyzer": _TELEMETRY_CACHE["nifty_analyzer"] if nf_alive else None,
+        }
     avatar_info = None
-    if services.get("avatar_ops", {}).get("alive"):
-        av = _fetch_local_json("http://127.0.0.1:8080/api/status")
+    if av_alive:
+        av = _fetch_local_json("http://127.0.0.1:8080/api/status", timeout=3.5)
         if av:
             avatar_info = {
                 "scheduler_running": av.get("scheduler_running"),
@@ -347,14 +358,15 @@ def get_app_telemetry(services=None):
                 "safety_profile": av.get("safety_profile"),
             }
     nifty_info = None
-    if services.get("nifty_analyzer", {}).get("alive"):
-        nf = _fetch_local_json("http://127.0.0.1:5001/api/market/status")
+    if nf_alive:
+        nf = _fetch_local_json("http://127.0.0.1:5001/api/market/status", timeout=1.5)
         ms = nf.get("market_status") if nf and isinstance(nf.get("market_status"), dict) else None
         if ms:
             nifty_info = {
                 "session": ms.get("session"),
-                "is_open": ms.get("is_open"),
+                "is_open": ms.get("is_live") if "is_live" in ms else ms.get("is_open"),
             }
+    _TELEMETRY_CACHE.update({"ts": now, "avatar_ops": avatar_info, "nifty_analyzer": nifty_info})
     return {"avatar_ops": avatar_info, "nifty_analyzer": nifty_info}
 
 
