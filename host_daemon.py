@@ -20,6 +20,7 @@ Security / honesty model (audit C1, H-4, H-5, H-7):
 import hmac
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -27,6 +28,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -557,6 +559,45 @@ def do_git_sync():
         return False, f"git sync could not run: {e}", ""
 
 
+def get_live_endpoints():
+    """Return freshest live tunnel endpoints from tunnel logs + endpoints.json."""
+    portal_dir = os.environ.get("PORTAL_REPO_DIR", os.path.join(_apps_root(), "cloud-portal"))
+    ep_path = os.path.join(portal_dir, "endpoints.json")
+    data = {}
+    if os.path.isfile(ep_path):
+        try:
+            with open(ep_path, "r", encoding="utf-8", errors="ignore") as f:
+                parsed = json.load(f)
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+    url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+    out = {
+        "avatar_ops_url": data.get("avatar_ops_url", ""),
+        "nifty_analyzer_url": data.get("nifty_analyzer_url", ""),
+        "host_daemon_url": data.get("host_daemon_url", ""),
+        "host": data.get("host", "Samsung Galaxy Z Fold3 5G (SM-F926N) - 24/7 Cloud Host"),
+    }
+    for key, log_name in (
+        ("avatar_ops_url", "tunnel-avatar.log"),
+        ("nifty_analyzer_url", "tunnel-nifty.log"),
+        ("host_daemon_url", "tunnel-daemon.log"),
+    ):
+        lp = os.path.join(LOG_DIR, log_name)
+        if os.path.isfile(lp):
+            try:
+                tail = "\n".join(_read_tail_lines(lp, 60))
+                matches = url_re.findall(tail)
+                if matches:
+                    out[key] = matches[-1]
+            except Exception:
+                pass
+    ist = timezone(timedelta(hours=5, minutes=30))
+    out["updated_at"] = datetime.now(ist).strftime("%Y-%m-%d %H:%M:%S IST")
+    return {k: v for k, v in out.items() if v}
+
+
 class HostDaemonHandler(BaseHTTPRequestHandler):
     server_version = "HostDaemon/2.2"
     protocol_version = "HTTP/1.1"
@@ -608,6 +649,12 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/api/host/vitals", "/api/vitals"):
             self._send(200, get_vitals())
+        elif u.path in ("/api/host/endpoints", "/api/endpoints"):
+            ep = get_live_endpoints()
+            if not ep.get("avatar_ops_url") and not ep.get("nifty_analyzer_url"):
+                self._send(503, {"error": "endpoints not resolved yet"})
+            else:
+                self._send(200, ep)
         elif u.path in ("/api/host/logs", "/api/logs"):
             params = parse_qs(u.query)
             srv = params.get("service", [""])[0]

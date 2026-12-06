@@ -412,9 +412,13 @@
     let rawLogLines = [];
     let liveLogsTimer = null;
 
+    let swRefreshing = false;
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
+        navigator.serviceWorker.register("./sw.js").then((reg) => reg.update()).catch(() => {});
+      });
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!swRefreshing) { swRefreshing = true; window.location.reload(); }
       });
     }
 
@@ -569,6 +573,10 @@
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         renderVitalsPayload(data, hasCachedVitals);
+        const updEl = document.getElementById("updated-at");
+        if (updEl && data.status === "online") {
+          updEl.textContent = "Live phone host verified • " + new Date().toLocaleTimeString();
+        }
       } catch (e) {
         if (e && e.name === "AbortError") return;
         setVital("vital-daemon", "🟡 Daemon unreachable");
@@ -631,8 +639,8 @@
         hasCachedVitals = true;
         renderVitalsPayload(data.vitals, true);
       }
-      renderServiceUrl("url-avatar", "btn-avatar", "status-avatar", avatarBaseUrl, "/", "🔗 ", forceProbe);
-      renderServiceUrl("url-nifty", "btn-nifty", "status-nifty", niftyBaseUrl, "/health", "🔗 ", forceProbe);
+      renderServiceUrl("url-avatar", "btn-avatar", "status-avatar", avatarBaseUrl, "/health", "🔗 ", forceProbe);
+      renderServiceUrl("url-nifty", "btn-nifty", "status-nifty", niftyBaseUrl, "/api/market/status", "🔗 ", forceProbe);
       renderServiceUrl("url-daemon", null, "status-daemon", daemonBaseUrl, "/health", "🛡️ Daemon: ", forceProbe);
       refreshHostVitals(Boolean(forceProbe));
     }

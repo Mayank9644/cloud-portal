@@ -165,15 +165,21 @@
    * and GitHub Contents API (rate-limit protected) concurrently, selecting the
    * freshest valid timestamp to cut worst-case latency from ~16s to ~150-500ms. */
   async function resolveEndpoints(localPath) {
-    var bucket = Math.floor(Date.now() / 15000);
+    var bucket = Math.floor(Date.now() / 5000);
     var localTarget = (localPath || "./endpoints.json") + "?t=" + bucket;
     var rawTarget = RAW_URL + "?t=" + bucket;
 
-    var results = await Promise.allSettled([
+    var tasks = [
       fetchJsonCandidate(localTarget, 3500),
       fetchJsonCandidate(rawTarget, 4500),
       fetchGithubContentsEndpoint(),
-    ]);
+    ];
+    var cached = getCachedEndpoints();
+    if (cached && isAllowedUrl(cached.host_daemon_url)) {
+      tasks.push(fetchJsonCandidate(cached.host_daemon_url + "/api/host/endpoints", 3500));
+    }
+
+    var results = await Promise.allSettled(tasks);
 
     var valid = [];
     for (var i = 0; i < results.length; i++) {
@@ -240,14 +246,18 @@
     async function runProbe() {
       if (timerId) { clearTimeout(timerId); timerId = null; }
       attempts += 1;
+      var suffix = cfg.healthSuffix || "/";
       var cached = attempts === 1 ? getCachedEndpoints() : null;
+      var speculativeProbe = null;
       if (cached && cached[cfg.serviceKey]) {
+        var cachedUrl = cached[cfg.serviceKey];
         var rowC = doc.getElementById(cfg.rowId || "actionButtons");
         var bypC = doc.getElementById(cfg.bypassId || "btnBypass");
         if (rowC && bypC) {
-          bypC.href = cached[cfg.serviceKey];
+          bypC.href = cachedUrl;
           rowC.style.display = "flex";
         }
+        speculativeProbe = probeEndpoint(cachedUrl + suffix, 3500);
       }
       var data = await resolveEndpoints(cfg.endpointsPath || "../endpoints.json");
       if (!data || !data[cfg.serviceKey]) {
@@ -259,7 +269,7 @@
       var isFresh = !isStale(data);
       if (!isFresh) {
         setDotColor("#f59e0b");
-        setStatus("⚠ Endpoints STALE (updated " + (data.updated_at || "unknown") + "). Probing…");
+        setStatus("Verifying live host connection…");
       }
       var hostEl = doc.getElementById(cfg.hostId || "hostLabel");
       if (hostEl && data.host) hostEl.textContent = data.host;
@@ -269,20 +279,28 @@
         bypass.href = targetUrl;
         row.style.display = "flex";
       }
-      var probe = await probeEndpoint(targetUrl + (cfg.healthSuffix || "/"));
+      var probe = (speculativeProbe && cached && cached[cfg.serviceKey] === targetUrl)
+        ? await speculativeProbe
+        : await probeEndpoint(targetUrl + suffix, 4500);
       if (probe.status === "online" || (probe.status === "unknown" && isFresh)) {
         setDotColor("#10b981");
         setStatus("Tunnel healthy (" + probe.latencyMs + "ms) — connecting…");
         global.location.replace(targetUrl);
         return;
       }
-      setDotColor("#ef4444");
-      setStatus("Tunnel " + probe.status + " — retrying… (attempt " + attempts + ")");
+      if (probe.status === "unknown") {
+        setDotColor("#f59e0b");
+        if (bypass) bypass.textContent = "Edge Connected — Open Tool Now →";
+        setStatus("Edge responded (CORS blocked) — tap Launch above or auto-retrying (attempt " + attempts + ")");
+      } else {
+        setDotColor("#ef4444");
+        setStatus("Tool is starting or unreachable — retrying… (attempt " + attempts + ")");
+      }
       scheduleNext();
     }
 
     function scheduleNext() {
-      var delay = Math.min(30000, 2500 * Math.pow(2, Math.min(attempts, 4)));
+      var delay = Math.min(12000, Math.round(1500 * Math.pow(1.7, Math.min(attempts - 1, 4))));
       timerId = setTimeout(runProbe, delay);
     }
 

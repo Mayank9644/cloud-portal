@@ -56,7 +56,10 @@ pkill -9 -f "cloud-portal/host_daemon.py" 2>/dev/null || true
 pkill -9 -f "apps/tunnel_watchdog.sh|cloud-portal/scripts/tunnel_watchdog.sh" 2>/dev/null || true
 pkill -9 -f "apps/github_auto_deploy.sh|cloud-portal/scripts/github_auto_deploy.sh" 2>/dev/null || true
 pkill -9 -f "cloudflared tunnel.*127\.0\.0\.1:(5001|8080|8088)" 2>/dev/null || true
-sleep 1
+for _w in 1 2 3 4 5; do
+    pgrep -f "^\./\.venv_linux/bin/(python3|.*gunicorn)|host_daemon\.py$|^cloudflared tunnel" >/dev/null 2>&1 || break
+    sleep 0.2
+done
 
 # Backoff wrapper injected into app windows: 2s -> 4 -> ... -> 30s cap.
 BACKOFF_SNIPPET='b=2; while true; do %CMD% >> %LOG% 2>&1; echo "[$(date)] exited; restarting in ${b}s" >> %LOG%; sleep $b; b=$((b*2)); if [ $b -gt 30 ]; then b=30; fi; done'

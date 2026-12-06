@@ -229,6 +229,7 @@ main_loop() {
     ORIGIN_FAIL_AVATAR=0
     ORIGIN_FAIL_DAEMON=0
     LAST_RECYCLE_TIME=0
+    BOOT_LOOPS=0
 
     if [ "$TUNNEL_MODE" = "named" ]; then
         log_msg "named mode: fixed hostnames - watchdog skips endpoint publishing."
@@ -236,12 +237,13 @@ main_loop() {
 
     while true; do
         NOW=$(date +%s)
+        BOOT_LOOPS=$((BOOT_LOOPS + 1))
         rotate_logs
         touch "$LOG_DIR/watchdog.heartbeat" 2>/dev/null || true
 
         # Verify local origin liveness (all modes) before grading tunnels.
         local_nifty_code=$(probe_status_code "http://127.0.0.1:5001/health")
-        local_avatar_code=$(probe_status_code "http://127.0.0.1:8080/")
+        local_avatar_code=$(probe_status_code "http://127.0.0.1:8080/health")
         local_daemon_code=$(probe_status_code "http://127.0.0.1:8088/health")
 
         if is_failure_code "$local_daemon_code"; then
@@ -311,7 +313,7 @@ main_loop() {
                     for svc in nifty avatar daemon; do
                         if [ "$svc" = "nifty" ]; then url="$PUB_NIFTY"; path="/health"; origin_code="$local_nifty_code"
                         elif [ "$svc" = "daemon" ]; then url="$PUB_DAEMON"; path="/health"; origin_code="$local_daemon_code"
-                        else url="$PUB_AVATAR"; path="/"; origin_code="$local_avatar_code"; fi
+                        else url="$PUB_AVATAR"; path="/health"; origin_code="$local_avatar_code"; fi
 
                         if is_failure_code "$origin_code"; then
                             # Origin itself is unhealthy; do not blame/recycle cloudflared.
@@ -372,6 +374,12 @@ main_loop() {
             fi
         fi
 
+        if [ "$BOOT_LOOPS" -le 8 ] && [ "$TUNNEL_MODE" != "named" ]; then
+            if [ -z "${CUR_AVATAR:-}" ] || [ -z "${CUR_NIFTY:-}" ] || [ -z "${CUR_DAEMON:-}" ]; then
+                sleep 2
+                continue
+            fi
+        fi
         sleep 10
     done
 }
