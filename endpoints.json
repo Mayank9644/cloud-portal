@@ -1,8 +1,8 @@
 {
-  "avatar_ops_url": "https://cooper-sept-tribal-lewis.trycloudflare.com",
-  "nifty_analyzer_url": "https://circuits-raises-impressed-estate.trycloudflare.com",
-  "host_daemon_url": "https://gbp-des-somewhat-anybody.trycloudflare.com",
-  "vitals": {"status": "online", "device": "Samsung Galaxy Z Fold3 5G (SM-F926N)", "battery": {"capacity_pct": 90, "status": "NOT_CHARGING", "temperature_c": 31.9, "is_ac_power": true}, "memory": {"total_mb": 11357, "used_mb": 6817, "free_mb": 4540, "used_pct": 60.0}, "storage": {"total_gb": 221.9, "free_gb": 110.6, "used_pct": 50.1}, "system": {"uptime_seconds": 356023, "uptime_display": "4d 2h 53m"}, "services": {"nifty_analyzer": {"port": 5001, "alive": true, "tcp_alive": true, "http_status": 200}, "avatar_ops": {"port": 8080, "alive": true, "tcp_alive": true, "http_status": 200}, "watchdog": {"alive": true}}, "repos": {"cloud_portal": {"commit": "16ed787"}, "avatar_ops": {"commit": "4c34558"}, "nifty_analyzer": {"commit": "5704d2f"}}, "autosync_enabled": true, "app_telemetry": {"avatar_ops": null, "nifty_analyzer": {"session": "CLOSED", "is_open": false}}, "warning": null, "sources": {"battery": "real", "battery_via": "termux-api", "memory": "real", "storage": "real", "uptime": "real"}, "timestamp": 1796550622},
+  "avatar_ops_url": "https://properties-semi-means-roster.trycloudflare.com",
+  "nifty_analyzer_url": "https://capabilities-learners-receipt-candidates.trycloudflare.com",
+  "host_daemon_url": "https://introduces-poker-img-therapeutic.trycloudflare.com",
+  "vitals": {"status": "online", "device": "Samsung Galaxy Z Fold3 5G (SM-F926N)", "battery": {"capacity_pct": 73, "status": "CHARGING", "temperature_c": 26.2, "is_ac_power": true}, "memory": {"total_mb": 11357, "used_mb": 7175, "free_mb": 4182, "used_pct": 63.2}, "storage": {"total_gb": 221.9, "free_gb": 110.6, "used_pct": 50.1}, "system": {"uptime_seconds": 375457, "uptime_display": "4d 8h 17m"}, "services": {"nifty_analyzer": {"port": 5001, "alive": true, "tcp_alive": true, "http_status": 200}, "avatar_ops": {"port": 8080, "alive": true, "tcp_alive": true, "http_status": 200}, "watchdog": {"alive": true}}, "repos": {"cloud_portal": {"commit": "1d29964"}, "avatar_ops": {"commit": "6d099cd"}, "nifty_analyzer": {"commit": "5704d2f"}}, "autosync_enabled": true, "app_telemetry": {"avatar_ops": null, "nifty_analyzer": {"session": "CLOSED", "is_open": false}}, "warning": null, "sources": {"battery": "real", "battery_via": "termux-api", "memory": "real", "storage": "real", "uptime": "real"}, "timestamp": 1796570057},
   "host": "Samsung Galaxy Z Fold3 5G (SM-F926N) - 24/7 Cloud Host",
-  "updated_at": "2026-12-06 15:20:17 IST"
+  "updated_at": "2026-12-06 20:44:12 IST"
 }
