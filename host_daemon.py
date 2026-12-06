@@ -811,13 +811,13 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": True,
             })
         elif action == "restart_daemon":
+            _schedule_self_restart()
             self._send(200, {
                 "status": "ok",
                 "action": action,
                 "message": "Host daemon restart scheduled; supervisor will respawn it",
                 "verified": True,
             })
-            _schedule_self_restart()
         else:
             self._send(400, {"error": f"Unknown action '{action}'", "status": "error"})
             return

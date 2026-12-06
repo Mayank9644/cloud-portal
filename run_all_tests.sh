@@ -6,8 +6,7 @@ FAIL=0
 step() { echo; echo "=== $* ==="; }
 
 step "python unittest (daemon + watchdog probe)"
-python3 -m unittest discover -v 2>&1 | tail -40
-if [ "${PIPESTATUS[0]}" -ne 0 ]; then FAIL=1; fi
+python3 -m unittest discover -v 2>&1 || FAIL=1
 
 step "bash -n on all shell scripts"
 # shellcheck disable=SC2044
