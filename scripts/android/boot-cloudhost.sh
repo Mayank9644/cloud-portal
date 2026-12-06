@@ -3,21 +3,35 @@
 #   mkdir -p ~/.termux/boot && cp scripts/android/boot-cloudhost.sh ~/.termux/boot/10-cloudhost.sh
 # Open the Termux:Boot app once after installing it, or Android will not
 # deliver the boot broadcast.
-export PATH=/data/data/com.termux/files/usr/bin:${PATH:-}
+export PATH=/data/data/com.termux/files/usr/bin:/system/bin:${PATH:-}
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export SVDIR="${SVDIR:-$PREFIX/var/service}"
 if [ -z "${HOME:-}" ] || [ "$HOME" = "/data/user/0/com.termux" ] || [ "$HOME" = "/data/data/com.termux" ]; then
     export HOME="/data/data/com.termux/files/home"
 fi
 HOME_DIR="$HOME"
 mkdir -p "$HOME_DIR/apps/logs"
-termux-wake-lock || true
+termux-wake-lock 2>/dev/null || true
+
+for envf in "$HOME_DIR/apps/local.env" "$HOME_DIR/apps/cloud-portal/scripts/local.env"; do
+    [ -f "$envf" ] && { set -a; . "$envf"; set +a; }
+done
+
 {
     echo "[$(date)] boot-cloudhost: wake-lock acquired"
-    # If termux-services (runit) is installed, enabled services auto-start
-    # with Termux; bring them up explicitly as well when sv exists.
-    if command -v sv >/dev/null 2>&1; then
+    if command -v sv >/dev/null 2>&1 && [ -d "$SVDIR/cloudhost-daemon" ]; then
+        if ! pgrep -x runsvdir >/dev/null 2>&1 && command -v service-daemon >/dev/null 2>&1; then
+            service-daemon start || true
+            sleep 2
+        fi
         for svc in cloudhost-daemon cloudhost-watchdog cloudhost-sync avatar-ops nifty-analyzer tunnel-nifty tunnel-avatar tunnel-daemon tunnel-named; do
-            sv up "$svc" 2>/dev/null || true
+            if [ -d "$SVDIR/$svc" ] && [ ! -f "$SVDIR/$svc/down" ]; then
+                sv up "$svc" 2>/dev/null || true
+            fi
         done
+        if [ "${START_SSHD:-0}" = "1" ]; then
+            sv up sshd 2>/dev/null || pgrep sshd >/dev/null 2>&1 || sshd || true
+        fi
         echo "[$(date)] boot-cloudhost: runit services signalled"
     else
         bash "$HOME_DIR/apps/start_services.sh"

@@ -100,9 +100,13 @@ restart_local_origin() {
     local svc="$1"
     if [ "$svc" = "daemon" ]; then
         log_msg "[Origin-Healer] Restarting wedged host_daemon (:8088)..."
-        pkill -f 'host_daemon\.py$' 2>/dev/null || true
-        if ! tmux list-windows -t cloudhost 2>/dev/null | grep -q "host-daemon"; then
-            python3 "$PORTAL_DIR/host_daemon.py" >> "$LOG_DIR/host_daemon.log" 2>&1 &
+        if command -v sv >/dev/null 2>&1 && [ -d "${SVDIR:-/data/data/com.termux/files/usr/var/service}/cloudhost-daemon/supervise" ]; then
+            sv restart cloudhost-daemon >/dev/null 2>&1 || true
+        else
+            pkill -f 'host_daemon\.py$' 2>/dev/null || true
+            if ! tmux list-windows -t cloudhost 2>/dev/null | grep -q "host-daemon"; then
+                python3 "$PORTAL_DIR/host_daemon.py" >> "$LOG_DIR/host_daemon.log" 2>&1 &
+            fi
         fi
     elif [ "$svc" = "avatar" ]; then
         log_msg "[Origin-Healer] Restarting unresponsive AvatarOps (:8080)..."

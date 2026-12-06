@@ -48,6 +48,24 @@ fi
 
 echo "[$(date)] Initializing 24/7 Cloud Host Supervisor on Samsung Galaxy Z Fold3 (mode=$TUNNEL_MODE)..."
 
+PREFIX_DIR="${PREFIX:-/data/data/com.termux/files/usr}"
+export SVDIR="${SVDIR:-$PREFIX_DIR/var/service}"
+if command -v sv >/dev/null 2>&1 && [ -d "$SVDIR/cloudhost-daemon/supervise" ] && pgrep -x runsvdir >/dev/null 2>&1; then
+    tmux kill-session -t cloudhost 2>/dev/null || true
+    for svc in cloudhost-daemon avatar-ops nifty-analyzer cloudhost-sync cloudhost-watchdog; do
+        [ -d "$SVDIR/$svc" ] && sv restart "$svc" >/dev/null 2>&1 || true
+    done
+    if [ "$TUNNEL_MODE" = "named" ]; then
+        [ -d "$SVDIR/tunnel-named" ] && sv restart tunnel-named >/dev/null 2>&1 || true
+    else
+        for svc in tunnel-avatar tunnel-nifty tunnel-daemon; do
+            [ -d "$SVDIR/$svc" ] && sv restart "$svc" >/dev/null 2>&1 || true
+        done
+    fi
+    echo "[$(date)] runit (termux-services) restarted cleanly for all enabled cloudhost units."
+    exit 0
+fi
+
 # Terminate the previous session and ONLY our own stale processes.
 tmux kill-session -t cloudhost 2>/dev/null || true
 pkill -9 -f "apps/nifty-analyzer.*gunicorn|gunicorn app:app" 2>/dev/null || true
@@ -64,17 +82,12 @@ done
 # Backoff wrapper injected into app windows: 2s -> 4 -> ... -> 30s cap.
 BACKOFF_SNIPPET='b=2; while true; do %CMD% >> %LOG% 2>&1; echo "[$(date)] exited; restarting in ${b}s" >> %LOG%; sleep $b; b=$((b*2)); if [ $b -gt 30 ]; then b=30; fi; done'
 
-# Window 0: Avatar Ops (:8080)
-AVATAR_ENV="TZ=$TZ AVATAR_OPS_PORT=8080"
-if [ -n "${AVATAR_OPS_API_TOKEN:-}" ]; then AVATAR_ENV="$AVATAR_ENV AVATAR_OPS_API_TOKEN='$AVATAR_OPS_API_TOKEN'"; fi
-if [ -n "${AVATAR_OPS_SESSION_KEY:-}" ]; then AVATAR_ENV="$AVATAR_ENV AVATAR_OPS_SESSION_KEY='$AVATAR_OPS_SESSION_KEY'"; fi
-AVATAR_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"cd $APPS/avatar-ops \&\& $AVATAR_ENV ./.venv_linux/bin/python3 server.py\"|; s|%LOG%|$LOGS/avatar-ops.log|g")
+# Window 0: Avatar Ops (:8080) — sources local.env inside PRoot so secrets never enter cmdline
+AVATAR_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"set -a; [ -f $APPS/local.env ] \\&\\& . $APPS/local.env; [ -f $APPS/cloud-portal/scripts/local.env ] \\&\\& . $APPS/cloud-portal/scripts/local.env; set +a; cd $APPS/avatar-ops \\&\\& TZ=$TZ AVATAR_OPS_PORT=8080 ./.venv_linux/bin/python3 server.py\"|; s|%LOG%|$LOGS/avatar-ops.log|g")
 tmux new-session -d -s cloudhost -n avatar-ops "$AVATAR_CMD"
 
 # Window 1: Nifty Analyzer (:5001) — loopback-bound behind Cloudflare with ProxyFix + worker recycle
-NIFTY_ENV="TZ=$TZ OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES TRUST_PROXY=1"
-if [ -n "${NIFTY_API_KEY:-}" ]; then NIFTY_ENV="$NIFTY_ENV NIFTY_API_KEY='$NIFTY_API_KEY'"; fi
-NIFTY_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"cd $APPS/nifty-analyzer \&\& $NIFTY_ENV ./.venv_linux/bin/python3 -m gunicorn app:app --workers 1 --threads 8 --timeout 180 --graceful-timeout 30 --keep-alive 5 --max-requests 1200 --max-requests-jitter 120 --bind 127.0.0.1:5001\"|; s|%LOG%|$LOGS/nifty-analyzer.log|g")
+NIFTY_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"set -a; [ -f $APPS/local.env ] \\&\\& . $APPS/local.env; [ -f $APPS/cloud-portal/scripts/local.env ] \\&\\& . $APPS/cloud-portal/scripts/local.env; set +a; cd $APPS/nifty-analyzer \\&\\& TZ=$TZ OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES TRUST_PROXY=1 ./.venv_linux/bin/python3 -m gunicorn app:app --workers 1 --threads 8 --timeout 180 --graceful-timeout 30 --keep-alive 5 --max-requests 1200 --max-requests-jitter 120 --bind 127.0.0.1:5001\"|; s|%LOG%|$LOGS/nifty-analyzer.log|g")
 tmux new-window -t cloudhost:1 -n nifty-analyzer "$NIFTY_CMD"
 
 # Window 2: Host Daemon (:8088)
