@@ -1,14 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Tunnel watchdog — fixed per audit C3, C4, M-1, M-2, M-6.
+# Tunnel watchdog — fixed per audit C3, C4, M-1, M-2, M-6 + daemon self-heal & copytruncate log rotation.
 #
 # C3 fix: probe_status_code captures ONLY curl's -w output. A failed curl
 # already prints "000"; there is deliberately NO `|| echo "000"` (that
 # produced "000000", which passed as healthy).
-# C4 fix: no hard git resets anywhere. Sync uses `git pull --ff-only`,
+# C4 fix: no hard git resets anywhere. Sync uses `git pull --ff-only origin main`,
 # checks every exit code, retries a failed push once after a ff-pull, and
 # logs ERROR (never success) when the push does not land.
-# Recycle policy: ONLY the failing service's cloudflared is recycled, and
-# only after failures have spanned >= SUSTAIN_SECONDS (120s).
+# Recycle policy: ONLY the failing service's cloudflared (nifty, avatar, or daemon)
+# is recycled, after >= SUSTAIN_SECONDS (120s) for transient drops or >= 30s for
+# confirmed server-side deleted quick tunnels ("Unauthorized: Tunnel not found").
 set -u
 export PATH=/data/data/com.termux/files/usr/bin:${PATH:-}
 
@@ -17,6 +18,7 @@ LOG_DIR="${LOG_DIR:-$HOME_DIR/apps/logs}"
 PORTAL_DIR="${PORTAL_DIR:-$HOME_DIR/apps/cloud-portal}"
 TUNNEL_MODE="${TUNNEL_MODE:-quick}"
 SUSTAIN_SECONDS="${SUSTAIN_SECONDS:-120}"
+UNAUTH_SUSTAIN_SECONDS="${UNAUTH_SUSTAIN_SECONDS:-30}"
 COOLDOWN_SECONDS=45
 
 # Optional local config (git-ignored): NTFY_TOPIC etc. See local.env.example.
@@ -36,19 +38,29 @@ log_msg() {
     echo "[$(date)] $*" >> "$LOG_DIR/watchdog.log"
 }
 
+# copytruncate keeps O_APPEND open file descriptors (gunicorn, python, cloudflared)
+# writing into the active .log inode instead of orphaned .log.1 files.
 rotate_one() {
     local f="$1" sz
     if [ -f "$f" ]; then
-        sz=$(stat -c %s "$f" 2>/dev/null || echo 0)
-        if [ "$sz" -gt 5242880 ]; then mv -f "$f" "$f.1"; : > "$f"; fi
+        sz=$(stat -c %s "$f" 2>/dev/null || stat -f %z "$f" 2>/dev/null || echo 0)
+        if [ "$sz" -gt 5242880 ]; then
+            tail -c 2097152 "$f" > "$f.1" 2>/dev/null || cp -f "$f" "$f.1" 2>/dev/null || true
+            : > "$f"
+        fi
     fi
 }
 
 rotate_logs() {
     rotate_one "$LOG_DIR/watchdog.log"
+    rotate_one "$LOG_DIR/github_sync.log"
+    rotate_one "$LOG_DIR/boot.log"
     rotate_one "$LOG_DIR/tunnel-avatar.log"
     rotate_one "$LOG_DIR/tunnel-nifty.log"
     rotate_one "$LOG_DIR/tunnel-daemon.log"
+    rotate_one "$LOG_DIR/tunnel-avatar.log.cf"
+    rotate_one "$LOG_DIR/tunnel-nifty.log.cf"
+    rotate_one "$LOG_DIR/tunnel-daemon.log.cf"
     rotate_one "$LOG_DIR/host_daemon.log"
     rotate_one "$LOG_DIR/nifty-analyzer.log"
     rotate_one "$LOG_DIR/avatar-ops.log"
@@ -82,12 +94,13 @@ recycle_service() {
     log_msg "[Watcher-Healer] Recycling ONLY the $svc tunnel (port $port) after sustained failure."
     pkill -f "127.0.0.1:$port" 2>/dev/null || true
     : > "$LOG_DIR/tunnel-$svc.log"
+    : > "$LOG_DIR/tunnel-$svc.log.cf"
 }
 
 publish_endpoints() {
     # $1 = avatar url, $2 = nifty url, $3 = daemon url (optional). Returns 0 only on a VERIFIED push.
     local cur_avatar="$1" cur_nifty="$2" cur_daemon="${3:-}"
-    local ts host_daemon_line=""
+    local ts host_daemon_line="" tmp_json
     ts=$(date '+%Y-%m-%d %H:%M:%S %Z')
     if [ -n "$cur_daemon" ]; then
         host_daemon_line="\"host_daemon_url\": \"$cur_daemon\""
@@ -102,6 +115,7 @@ publish_endpoints() {
         log_msg "[Watcher-AutoSync] ERROR: git pull --ff-only failed; skipping publish this cycle."
         return 1
     fi
+    tmp_json="$PORTAL_DIR/endpoints.json.tmp.$$"
     {
         echo "{"
         echo "  \"avatar_ops_url\": \"$cur_avatar\","
@@ -113,7 +127,7 @@ publish_endpoints() {
         echo "  \"host\": \"Samsung Galaxy Z Fold3 5G (SM-F926N) - 24/7 Cloud Host\","
         echo "  \"updated_at\": \"$ts\""
         echo "}"
-    } > "$PORTAL_DIR/endpoints.json"
+    } > "$tmp_json" && mv -f "$tmp_json" "$PORTAL_DIR/endpoints.json"
 
     # ntfy is an OPTIONAL hint channel only, and only when a (private) topic
     # is configured via local.env / NTFY_TOPIC. GitHub is the source of truth.
@@ -149,6 +163,7 @@ main_loop() {
     log_msg "Autonomous Self-Healing Tunnel Watchdog initialized (mode=$TUNNEL_MODE)."
     FAIL_SINCE_NIFTY=0
     FAIL_SINCE_AVATAR=0
+    FAIL_SINCE_DAEMON=0
     LAST_RECYCLE_TIME=0
 
     if [ "$TUNNEL_MODE" = "named" ]; then
@@ -172,7 +187,7 @@ main_loop() {
                 if [ "$CUR_NIFTY" != "$PUB_NIFTY" ] || [ "$CUR_AVATAR" != "$PUB_AVATAR" ] || { [ -n "$CUR_DAEMON" ] && [ "$CUR_DAEMON" != "$PUB_DAEMON" ]; }; then
                     log_msg "[Watcher-AutoSync] URL change detected: Nifty: $PUB_NIFTY -> $CUR_NIFTY | Avatar: $PUB_AVATAR -> $CUR_AVATAR | Daemon: $PUB_DAEMON -> $CUR_DAEMON"
                     if publish_endpoints "$CUR_AVATAR" "$CUR_NIFTY" "$CUR_DAEMON"; then
-                        FAIL_SINCE_NIFTY=0; FAIL_SINCE_AVATAR=0
+                        FAIL_SINCE_NIFTY=0; FAIL_SINCE_AVATAR=0; FAIL_SINCE_DAEMON=0
                         LAST_RECYCLE_TIME=$(date +%s)
                     else
                         log_msg "[Watcher-AutoSync] ERROR: publish failed; will retry next loop."
@@ -183,41 +198,62 @@ main_loop() {
             # Edge health, gated by cooldown and internet reachability.
             if [ $((NOW - LAST_RECYCLE_TIME)) -ge $COOLDOWN_SECONDS ]; then
                 if curl -s -m 3 https://1.1.1.1 >/dev/null 2>&1; then
-                    if (tail -n 50 "$LOG_DIR/tunnel-avatar.log" 2>/dev/null | grep -q "status 429") || (tail -n 50 "$LOG_DIR/tunnel-nifty.log" 2>/dev/null | grep -q "status 429"); then
+                    if (tail -n 50 "$LOG_DIR/tunnel-avatar.log" 2>/dev/null | grep -q "status 429") || (tail -n 50 "$LOG_DIR/tunnel-nifty.log" 2>/dev/null | grep -q "status 429") || (tail -n 50 "$LOG_DIR/tunnel-daemon.log" 2>/dev/null | grep -q "status 429"); then
                         log_msg "[Watcher] Rate limit (429) in recent logs. Pausing probe 30s."
                         sleep 30
                         continue
                     fi
-                    # Per-service probes + per-service edge-error tails (M-2).
-                    for svc in nifty avatar; do
-                        if [ "$svc" = "nifty" ]; then url="$PUB_NIFTY"; path="/health"; else url="$PUB_AVATAR"; path="/"; fi
+                    # Per-service probes + per-service edge-error tails across ALL 3 tunnels (nifty, avatar, daemon).
+                    for svc in nifty avatar daemon; do
+                        if [ "$svc" = "nifty" ]; then url="$PUB_NIFTY"; path="/health"
+                        elif [ "$svc" = "daemon" ]; then url="$PUB_DAEMON"; path="/health"
+                        else url="$PUB_AVATAR"; path="/"; fi
+
                         code="200"
                         if [ -n "$url" ]; then code=$(probe_status_code "$url$path"); fi
                         edge=0
-                        if tail -n 100 "$LOG_DIR/tunnel-$svc.log" 2>/dev/null | grep -q -E "Unauthorized: Tunnel not found|connection with edge closed|Error shutting down control stream"; then
+                        unauth=0
+                        if tail -n 80 "$LOG_DIR/tunnel-$svc.log" "$LOG_DIR/tunnel-$svc.log.cf" 2>/dev/null | grep -q "Unauthorized: Tunnel not found"; then
+                            edge=1; unauth=1
+                        elif tail -n 80 "$LOG_DIR/tunnel-$svc.log" "$LOG_DIR/tunnel-$svc.log.cf" 2>/dev/null | grep -q -E "connection with edge closed|Error shutting down control stream"; then
                             edge=1
                         fi
+
                         failed=0
                         if is_failure_code "$code" || [ "$edge" -eq 1 ]; then failed=1; fi
-                        if [ "$svc" = "nifty" ]; then
-                            if [ "$failed" -eq 1 ]; then
-                                if [ "$FAIL_SINCE_NIFTY" -eq 0 ]; then FAIL_SINCE_NIFTY=$NOW; fi
-                                if [ $((NOW - FAIL_SINCE_NIFTY)) -ge "$SUSTAIN_SECONDS" ]; then
-                                    recycle_service nifty; FAIL_SINCE_NIFTY=0; LAST_RECYCLE_TIME=$(date +%s)
-                                fi
-                            else
-                                FAIL_SINCE_NIFTY=0
-                            fi
-                        else
-                            if [ "$failed" -eq 1 ]; then
-                                if [ "$FAIL_SINCE_AVATAR" -eq 0 ]; then FAIL_SINCE_AVATAR=$NOW; fi
-                                if [ $((NOW - FAIL_SINCE_AVATAR)) -ge "$SUSTAIN_SECONDS" ]; then
-                                    recycle_service avatar; FAIL_SINCE_AVATAR=0; LAST_RECYCLE_TIME=$(date +%s)
-                                fi
-                            else
-                                FAIL_SINCE_AVATAR=0
-                            fi
+
+                        # Only recycle after sustained failure (30s if server confirmed tunnel deleted, else 120s)
+                        threshold="$SUSTAIN_SECONDS"
+                        if [ "$unauth" -eq 1 ] && is_failure_code "$code"; then
+                            threshold="$UNAUTH_SUSTAIN_SECONDS"
                         fi
+
+                        case "$svc" in
+                            nifty)
+                                if [ "$failed" -eq 1 ]; then
+                                    [ "$FAIL_SINCE_NIFTY" -eq 0 ] && FAIL_SINCE_NIFTY=$NOW
+                                    if [ $((NOW - FAIL_SINCE_NIFTY)) -ge "$threshold" ]; then
+                                        recycle_service nifty; FAIL_SINCE_NIFTY=0; LAST_RECYCLE_TIME=$(date +%s)
+                                    fi
+                                else FAIL_SINCE_NIFTY=0; fi
+                                ;;
+                            avatar)
+                                if [ "$failed" -eq 1 ]; then
+                                    [ "$FAIL_SINCE_AVATAR" -eq 0 ] && FAIL_SINCE_AVATAR=$NOW
+                                    if [ $((NOW - FAIL_SINCE_AVATAR)) -ge "$threshold" ]; then
+                                        recycle_service avatar; FAIL_SINCE_AVATAR=0; LAST_RECYCLE_TIME=$(date +%s)
+                                    fi
+                                else FAIL_SINCE_AVATAR=0; fi
+                                ;;
+                            daemon)
+                                if [ "$failed" -eq 1 ]; then
+                                    [ "$FAIL_SINCE_DAEMON" -eq 0 ] && FAIL_SINCE_DAEMON=$NOW
+                                    if [ $((NOW - FAIL_SINCE_DAEMON)) -ge "$threshold" ]; then
+                                        recycle_service daemon; FAIL_SINCE_DAEMON=0; LAST_RECYCLE_TIME=$(date +%s)
+                                    fi
+                                else FAIL_SINCE_DAEMON=0; fi
+                                ;;
+                        esac
                     done
                 fi
             fi

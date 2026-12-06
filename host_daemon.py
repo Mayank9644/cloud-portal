@@ -23,6 +23,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -34,7 +35,27 @@ ALLOWED_LOGS = {
     "avatar": "avatar-ops.log",
     "watchdog": "watchdog.log",
     "sync": "github_sync.log",
+    "daemon": "host_daemon.log",
+    "boot": "boot.log",
+    "tunnel_nifty": "tunnel-nifty.log",
+    "tunnel_avatar": "tunnel-avatar.log",
+    "tunnel_daemon": "tunnel-daemon.log",
 }
+
+
+def _apps_root():
+    """Return the root directory containing hosted repos and logs."""
+    return os.environ.get(
+        "HOST_APPS_DIR",
+        "/data/data/com.termux/files/home/apps"
+        if os.path.isdir("/data/data/com.termux/files/home/apps")
+        else os.path.expanduser("~/apps"),
+    )
+
+
+def _autosync_flag_path():
+    """Return path to the Termux auto-sync enable marker file."""
+    return os.path.join(_apps_root(), ".github_autosync_enabled")
 LOG_DIR = os.environ.get(
     "LOG_DIR",
     os.path.expanduser(
@@ -236,10 +257,113 @@ def get_service_status():
     return services
 
 
+def get_storage_info():
+    """Return filesystem disk metrics (GB) for the host apps partition."""
+    apps_dir = _apps_root()
+    target = apps_dir if os.path.exists(apps_dir) else "/"
+    try:
+        st = os.statvfs(target)
+        total_b = st.f_blocks * st.f_frsize
+        free_b = st.f_bavail * st.f_frsize
+        used_b = max(0, total_b - (st.f_bfree * st.f_frsize))
+        gb = 1024 ** 3
+        pct = round((used_b / total_b) * 100, 1) if total_b > 0 else None
+        return {
+            "total_gb": round(total_b / gb, 1),
+            "free_gb": round(free_b / gb, 1),
+            "used_pct": pct,
+        }, "statvfs"
+    except Exception:
+        return {"total_gb": None, "free_gb": None, "used_pct": None}, "unavailable"
+
+
+def _read_git_short_sha(repo_dir):
+    """Read HEAD short SHA for repo_dir without spawning git, or return None."""
+    head_path = os.path.join(repo_dir, ".git", "HEAD")
+    if not os.path.isfile(head_path):
+        return None
+    try:
+        with open(head_path, "r", encoding="utf-8", errors="ignore") as f:
+            head = f.read().strip()
+        if not head.startswith("ref: "):
+            return head[:7] if len(head) >= 7 else None
+        ref = head[5:].strip()
+        ref_path = os.path.join(repo_dir, ".git", ref)
+        if os.path.isfile(ref_path):
+            with open(ref_path, "r", encoding="utf-8", errors="ignore") as f:
+                sha = f.read().strip()
+            return sha[:7] if len(sha) >= 7 else None
+        packed = os.path.join(repo_dir, ".git", "packed-refs")
+        if os.path.isfile(packed):
+            with open(packed, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if not line.startswith("#") and line.rstrip().endswith(f" {ref}"):
+                        return line.split()[0][:7]
+    except Exception:
+        return None
+    return None
+
+
+def get_git_status_summary():
+    """Return short HEAD commits for hosted repositories."""
+    apps_dir = _apps_root()
+    repos = {}
+    for key, folder in (
+        ("cloud_portal", "cloud-portal"),
+        ("avatar_ops", "avatar-ops"),
+        ("nifty_analyzer", "nifty-analyzer"),
+    ):
+        sha = _read_git_short_sha(os.path.join(apps_dir, folder))
+        repos[key] = {"commit": sha} if sha else None
+    return repos
+
+
+def _fetch_local_json(url, timeout=0.6):
+    """Fetch bounded JSON dictionary from a local service endpoint."""
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read(8192).decode("utf-8", errors="ignore"))
+            return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def get_app_telemetry(services=None):
+    """Collect lightweight non-sensitive status summaries from running apps."""
+    services = services or {}
+    avatar_info = None
+    if services.get("avatar_ops", {}).get("alive"):
+        av = _fetch_local_json("http://127.0.0.1:8080/api/status")
+        if av:
+            avatar_info = {
+                "scheduler_running": av.get("scheduler_running"),
+                "pending_posts": av.get("pending_posts"),
+                "published_posts": av.get("published_posts"),
+                "failed_posts": av.get("failed_posts"),
+                "is_sleep_mode": av.get("is_sleep_mode"),
+                "safety_profile": av.get("safety_profile"),
+            }
+    nifty_info = None
+    if services.get("nifty_analyzer", {}).get("alive"):
+        nf = _fetch_local_json("http://127.0.0.1:5001/api/market/status")
+        ms = nf.get("market_status") if nf and isinstance(nf.get("market_status"), dict) else None
+        if ms:
+            nifty_info = {
+                "session": ms.get("session"),
+                "is_open": ms.get("is_open"),
+            }
+    return {"avatar_ops": avatar_info, "nifty_analyzer": nifty_info}
+
+
 def get_vitals():
     battery, battery_src = get_battery_info()
     memory, memory_src = get_memory_info()
     uptime, uptime_src = get_uptime_info()
+    storage, storage_src = get_storage_info()
+    services = get_service_status()
     warning = None
     temp = battery.get("temperature_c")
     if temp is not None and temp > 45:
@@ -249,13 +373,18 @@ def get_vitals():
         "device": "Samsung Galaxy Z Fold3 5G (SM-F926N)",
         "battery": battery,
         "memory": memory,
+        "storage": storage,
         "system": uptime,
-        "services": get_service_status(),
+        "services": services,
+        "repos": get_git_status_summary(),
+        "autosync_enabled": os.path.exists(_autosync_flag_path()),
+        "app_telemetry": get_app_telemetry(services),
         "warning": warning,
         "sources": {
             "battery": "real" if battery_src != "unavailable" else "unavailable",
             "battery_via": battery_src,
             "memory": "real" if memory_src != "unavailable" else "unavailable",
+            "storage": "real" if storage_src != "unavailable" else "unavailable",
             "uptime": "real" if uptime_src != "unavailable" else "unavailable",
         },
         "timestamp": int(time.time()),
@@ -291,27 +420,54 @@ def _poll_service(service_key, timeout_sec=None):
         time.sleep(0.5)
 
 
+def _schedule_self_restart():
+    """Terminate daemon process shortly after HTTP response flushes so supervisor restarts it."""
+    timer = threading.Timer(0.4, os._exit, args=[0])
+    timer.daemon = True
+    timer.start()
+
+
+def _read_tail_lines(path, max_lines, max_bytes=262144):
+    """Read up to max_lines trailing stripped lines without slurping multi-MB files."""
+    if not os.path.exists(path):
+        return []
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        offset = max(0, size - max_bytes)
+        f.seek(offset, os.SEEK_SET)
+        text = f.read().decode("utf-8", errors="ignore")
+    if offset > 0 and "\n" in text:
+        text = text.split("\n", 1)[1]
+    return [line.strip() for line in text.splitlines()[-max_lines:]]
+
+
 def do_git_sync():
-    """Real git pull --ff-only in the portal repo. Returns (ok, message, output_tail)."""
-    default_dir = (
-        "/data/data/com.termux/files/home/apps/cloud-portal"
-        if os.path.isdir("/data/data/com.termux/files/home/apps/cloud-portal")
-        else os.path.expanduser("~/apps/cloud-portal")
-    )
+    """Sync hosted repos via sync_repos.sh when installed, else git pull --ff-only."""
+    apps_dir = _apps_root()
+    default_dir = os.path.join(apps_dir, "cloud-portal")
     repo_dir = os.environ.get("PORTAL_REPO_DIR", default_dir)
+    sync_script = os.path.join(apps_dir, "sync_repos.sh")
+    use_multi = (
+        "PORTAL_REPO_DIR" not in os.environ
+        and os.path.isfile(sync_script)
+        and os.path.isdir(repo_dir)
+    )
+    cmd = ["bash", sync_script, "pull"] if use_multi else ["git", "-C", repo_dir, "pull", "--ff-only"]
+    label = "multi-repo sync" if use_multi else f"git pull --ff-only in {repo_dir}"
     try:
         proc = subprocess.run(
-            ["git", "-C", repo_dir, "pull", "--ff-only"],
-            capture_output=True, text=True, timeout=30,
+            cmd,
+            capture_output=True, text=True, timeout=90 if use_multi else 30,
         )
         output = ((proc.stdout or "") + (proc.stderr or ""))[-2000:]
         if proc.returncode == 0:
-            return True, f"git pull --ff-only succeeded in {repo_dir}", output
-        return False, f"git pull --ff-only failed (rc={proc.returncode}) in {repo_dir}", output
+            return True, f"{label} succeeded", output
+        return False, f"{label} failed (rc={proc.returncode})", output
     except subprocess.TimeoutExpired:
-        return False, "git pull --ff-only timed out after 30s", ""
+        return False, f"{label} timed out", ""
     except Exception as e:
-        return False, f"git pull could not run: {e}", ""
+        return False, f"git sync could not run: {e}", ""
 
 
 class HostDaemonHandler(BaseHTTPRequestHandler):
@@ -353,11 +509,13 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 n_lines = 50
             fpath = os.path.join(LOG_DIR, ALLOWED_LOGS[srv])
-            lines = []
-            if os.path.exists(fpath):
+            backup_path = f"{fpath}.1"
+            if os.path.exists(fpath) or os.path.exists(backup_path):
                 try:
-                    with open(fpath, "r", errors="ignore") as f:
-                        lines = [l.strip() for l in f.readlines()[-n_lines:]]
+                    lines = _read_tail_lines(fpath, n_lines)
+                    if len(lines) < n_lines and os.path.exists(backup_path):
+                        older = _read_tail_lines(backup_path, n_lines - len(lines))
+                        lines = (older + lines)[-n_lines:]
                 except Exception as e:
                     lines = [f"[Error reading log: {e}]"]
             else:
@@ -457,6 +615,31 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "output_tail": tail,
                 "verified": ok,
             })
+        elif action == "toggle_autosync":
+            flag_path = _autosync_flag_path()
+            desired = payload.get("enabled")
+            enable = (not os.path.exists(flag_path)) if desired is None else bool(desired)
+            os.makedirs(os.path.dirname(flag_path), exist_ok=True)
+            if enable:
+                with open(flag_path, "w", encoding="utf-8") as f:
+                    f.write("enabled\n")
+            elif os.path.exists(flag_path):
+                os.remove(flag_path)
+            self._send(200, {
+                "status": "ok",
+                "action": action,
+                "enabled": enable,
+                "message": f"Auto-sync {'enabled' if enable else 'disabled'}",
+                "verified": True,
+            })
+        elif action == "restart_daemon":
+            self._send(200, {
+                "status": "ok",
+                "action": action,
+                "message": "Host daemon restart scheduled; supervisor will respawn it",
+                "verified": True,
+            })
+            _schedule_self_restart()
         else:
             self._send(400, {"error": f"Unknown action '{action}'", "status": "error"})
             return

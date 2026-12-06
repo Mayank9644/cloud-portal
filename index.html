@@ -185,7 +185,7 @@
       padding: 16px 20px; border-bottom: 1px solid var(--border);
       display: flex; align-items: center; justify-content: space-between;
     }
-    .modal-tabs { display: flex; gap: 8px; padding: 12px 20px; background: #090d16; border-bottom: 1px solid var(--border); }
+    .modal-tabs { display: flex; gap: 6px; padding: 12px 20px; background: #090d16; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     .tab-btn {
       background: transparent; border: 1px solid transparent; color: var(--muted);
       padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
@@ -227,6 +227,14 @@
         <div class="vital-title">Uptime &amp; State</div>
         <div class="vital-metric" id="vital-uptime">⏱️ — unavailable</div>
       </div>
+      <div class="vital-card">
+        <div class="vital-title">Host Storage</div>
+        <div class="vital-metric" id="vital-storage">💿 — unavailable</div>
+      </div>
+      <div class="vital-card">
+        <div class="vital-title">Daemon &amp; Watchdog</div>
+        <div class="vital-metric" id="vital-daemon">🛰️ Probing...</div>
+      </div>
     </div>
 
     <!-- Phone Battery Saver & Remote Control Panel -->
@@ -238,11 +246,14 @@
         </button>
       </div>
       <p class="sync-desc">
-        Keep <strong>Auto-Sync OFF</strong> to prevent idle battery drain. Use remote triggers to pull GitHub updates, inspect real-time logs, or refresh running services without attaching USB/SSH.
+        Keep <strong>Auto-Sync OFF</strong> to minimize idle battery drain, or enable it for 5-minute multi-repo pulls (<code>CloudPortal</code>, <code>AvatarOps</code>, <code>Nifty</code>) with live service hot-reload.
       </p>
       <div class="sync-actions">
         <button id="btn-sync-now" class="btn" onclick="syncGithubNow()">
-          ↻ Pull GitHub Updates Now
+          ↻ Sync All Repos Now
+        </button>
+        <button class="btn outline" onclick="runHostAction('recycle_tunnels', 'Recycling Cloudflare tunnels...')">
+          🌐 Recycle Tunnels
         </button>
         <button class="btn outline" onclick="openLogsModal('nifty')">
           📋 Diagnostics &amp; Live Logs
@@ -250,10 +261,13 @@
         <button class="btn outline" onclick="refreshHostVitals()">
           ↻ Refresh Vitals
         </button>
+        <button class="btn outline" onclick="promptHostToken()" title="Set or update X-Host-Token">
+          🔑 Token
+        </button>
       </div>
       <div class="meta-row">
-        <span id="commit-meta">Commits: Connecting to phone host...</span>
-        <span id="last-sync-meta">Mode: Manual Only (0% Idle Drain)</span>
+        <span id="commit-meta">Repos: Connecting to phone host...</span>
+        <span id="last-sync-meta">Mode: Checking daemon...</span>
       </div>
     </div>
 
@@ -266,10 +280,14 @@
             <div id="status-avatar" style="font-size:11px;font-family:monospace;color:#94a3b8;">🟡 Probing...</div>
           </div>
           <h2>AvatarOps Engine</h2>
-          <p>AI Influencer Multi-Avatar Automation Console, Antigravity Brain Sync, and Scheduler.</p>
+          <p>AI Influencer Studio, Week 4 Couture Plan, Meta Graph API, Media Guard Dedup, Persona Agent &amp; Encrypted Session Vault.</p>
+          <div id="meta-avatar" style="font-size:11.5px;font-family:monospace;color:#a5b4fc;margin-bottom:10px;">Telemetry: waiting for host daemon...</div>
           <div class="url-box" id="url-avatar">Resolving tunnel...</div>
         </div>
-        <a id="btn-avatar" href="./avatar-ops/" class="btn" target="_blank">Launch AvatarOps →</a>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a id="btn-avatar" href="./avatar-ops/" class="btn" style="flex:1;" target="_blank">Launch AvatarOps →</a>
+          <button class="btn outline" onclick="runHostAction('restart_avatar', 'Restarting AvatarOps (:8080)...')" title="Restart AvatarOps">↻</button>
+        </div>
       </div>
       <div class="card">
         <div>
@@ -278,10 +296,14 @@
             <div id="status-nifty" style="font-size:11px;font-family:monospace;color:#94a3b8;">🟡 Probing...</div>
           </div>
           <h2>Nifty 50 Analyzer</h2>
-          <p>Institutional Stock &amp; Nifty 50 Terminal, Expert Strategies, Options Desk, and Screener.</p>
+          <p>V8 Selection Engine, Nifty 500 Breadth, FII/DII &amp; IPO Flows, Options Payoff, Strategy Lab, ORB Trading Bot &amp; Journal.</p>
+          <div id="meta-nifty" style="font-size:11.5px;font-family:monospace;color:#6ee7b7;margin-bottom:10px;">Telemetry: waiting for host daemon...</div>
           <div class="url-box" id="url-nifty">Resolving tunnel...</div>
         </div>
-        <a id="btn-nifty" href="./nifty-analyzer/" class="btn green" target="_blank">Launch Nifty Analyzer →</a>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a id="btn-nifty" href="./nifty-analyzer/" class="btn green" style="flex:1;" target="_blank">Launch Nifty Analyzer →</a>
+          <button class="btn outline" onclick="runHostAction('restart_nifty', 'Restarting Nifty Analyzer (:5001)...')" title="Restart Nifty Analyzer">↻</button>
+        </div>
       </div>
     </div>
 
@@ -298,12 +320,18 @@
           <span>📋 Host Diagnostics Logs</span>
           <span id="active-log-title" style="font-size:11.5px;color:var(--muted);font-weight:normal;">(Nifty Analyzer)</span>
         </div>
-        <button class="btn outline" style="padding:4px 10px;font-size:12px;" onclick="closeLogsModal()">✕ Close</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn outline" style="padding:4px 10px;font-size:12px;" onclick="switchLogTab(currentLogTab)">↻ Refresh</button>
+          <button class="btn outline" style="padding:4px 10px;font-size:12px;" onclick="closeLogsModal()">✕ Close</button>
+        </div>
       </div>
       <div class="modal-tabs">
-        <button class="tab-btn active" id="tab-nifty" onclick="switchLogTab('nifty')">Nifty Analyzer (5001)</button>
+        <button class="tab-btn active" id="tab-nifty" onclick="switchLogTab('nifty')">Nifty (5001)</button>
         <button class="tab-btn" id="tab-avatar" onclick="switchLogTab('avatar')">AvatarOps (8080)</button>
-        <button class="tab-btn" id="tab-watchdog" onclick="switchLogTab('watchdog')">Tunnel Watchdog</button>
+        <button class="tab-btn" id="tab-watchdog" onclick="switchLogTab('watchdog')">Watchdog</button>
+        <button class="tab-btn" id="tab-sync" onclick="switchLogTab('sync')">Git Sync</button>
+        <button class="tab-btn" id="tab-daemon" onclick="switchLogTab('daemon')">Host Daemon</button>
+        <button class="tab-btn" id="tab-boot" onclick="switchLogTab('boot')">Boot</button>
       </div>
       <div class="log-viewport" id="log-viewport">Connecting to host log stream...</div>
     </div>
@@ -341,6 +369,95 @@
 
     let hasCachedVitals = false;
 
+    function getHostToken() {
+      try {
+        return localStorage.getItem("cloudhost_token") || "cloudhost-sync-token";
+      } catch (e) {
+        return "cloudhost-sync-token";
+      }
+    }
+
+    function promptHostToken() {
+      const next = window.prompt("Enter X-Host-Token for phone daemon actions:", getHostToken());
+      if (next !== null && next.trim()) {
+        try { localStorage.setItem("cloudhost_token", next.trim()); } catch (e) {}
+        setVital("commit-meta", "Updated local X-Host-Token.");
+      }
+    }
+
+    function renderAutoSyncState(enabled) {
+      autoSync = Boolean(enabled);
+      const btn = document.getElementById("btn-toggle-autosync");
+      if (btn) {
+        btn.textContent = autoSync ? "🔄 Auto-Sync: ON (5m Polling)" : "🔋 Auto-Sync: OFF (Battery Saver)";
+        btn.classList.toggle("battery-saver", !autoSync);
+        btn.classList.toggle("active-warn", autoSync);
+      }
+      const meta = document.getElementById("last-sync-meta");
+      if (meta) {
+        meta.textContent = autoSync ? "Mode: Auto-Sync ON (5m multi-repo poll)" : "Mode: Manual Only (0% Idle Drain)";
+      }
+    }
+
+    function renderVitalsPayload(v, partialOnly) {
+      if (!v || typeof v !== "object") return;
+      const b = v.battery || {};
+      if (b.capacity_pct !== null && b.capacity_pct !== undefined) {
+        setVital("vital-battery", "⚡ " + b.capacity_pct + "% " + (b.status || ""));
+        const fill = document.getElementById("battery-fill");
+        if (fill) fill.style.width = (b.capacity_pct || 0) + "%";
+      } else if (!partialOnly) {
+        setVital("vital-battery", "⚡ — unavailable");
+      }
+      if (b.temperature_c !== null && b.temperature_c !== undefined) {
+        setVital("vital-temp", b.temperature_c + "°C" + (v.warning ? " ⚠️ " + v.warning : ""));
+      } else if (!partialOnly) {
+        setVital("vital-temp", "— unavailable");
+      }
+      const m = v.memory || {};
+      if (m.total_mb) {
+        setVital("vital-ram", "💾 " + Math.round((m.used_mb || 0) / 1024 * 10) / 10 + " / " + Math.round(m.total_mb / 1024 * 10) / 10 + " GB");
+      } else if (!partialOnly) {
+        setVital("vital-ram", "💾 — unavailable");
+      }
+      const s = v.system || {};
+      if (s.uptime_display) {
+        setVital("vital-uptime", "⏱️ " + s.uptime_display);
+      } else if (!partialOnly) {
+        setVital("vital-uptime", "⏱️ — unavailable");
+      }
+      const st = v.storage || {};
+      if (st.free_gb !== null && st.free_gb !== undefined) {
+        setVital("vital-storage", "💿 " + st.free_gb + " GB free (" + (st.used_pct ?? "?") + "%)");
+      } else if (!partialOnly) {
+        setVital("vital-storage", "💿 — unavailable");
+      }
+      const srv = v.services || {};
+      if (srv.watchdog) {
+        setVital("vital-daemon", srv.watchdog.alive ? "🟢 Daemon + Watchdog OK" : "⚠️ Watchdog heartbeat stale");
+      }
+      if (typeof v.autosync_enabled === "boolean") {
+        renderAutoSyncState(v.autosync_enabled);
+      }
+      if (v.repos && typeof v.repos === "object") {
+        const parts = [];
+        if (v.repos.cloud_portal && v.repos.cloud_portal.commit) parts.push("Portal " + v.repos.cloud_portal.commit);
+        if (v.repos.avatar_ops && v.repos.avatar_ops.commit) parts.push("AvatarOps " + v.repos.avatar_ops.commit);
+        if (v.repos.nifty_analyzer && v.repos.nifty_analyzer.commit) parts.push("Nifty " + v.repos.nifty_analyzer.commit);
+        if (parts.length) setVital("commit-meta", "Commits: " + parts.join(" • "));
+      }
+      const tel = v.app_telemetry || {};
+      if (tel.avatar_ops) {
+        const av = tel.avatar_ops;
+        const mode = av.is_sleep_mode ? "Sleep" : (av.scheduler_running ? "Active" : "Paused");
+        setVital("meta-avatar", "Status: " + mode + " • Queue: " + (av.pending_posts ?? 0) + " pending / " + (av.published_posts ?? 0) + " published");
+      }
+      if (tel.nifty_analyzer) {
+        const nf = tel.nifty_analyzer;
+        setVital("meta-nifty", "Market: " + (nf.is_open ? "LIVE" : "Closed") + " (" + (nf.session || "n/a") + ")");
+      }
+    }
+
     async function refreshHostVitals() {
       if (!daemonBaseUrl) {
         if (!hasCachedVitals) {
@@ -348,6 +465,8 @@
           setVital("vital-temp", "— unavailable");
           setVital("vital-ram", "💾 — unavailable");
           setVital("vital-uptime", "⏱️ — unavailable");
+          setVital("vital-storage", "💿 — unavailable");
+          setVital("vital-daemon", "🔴 Daemon URL missing");
         }
         return;
       }
@@ -355,18 +474,9 @@
         const res = await fetch(daemonBaseUrl + "/api/host/vitals", { cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
-        const b = data.battery || {};
-        setVital("vital-battery", b.capacity_pct === null || b.capacity_pct === undefined
-          ? (hasCachedVitals ? undefined : "⚡ — unavailable") : "⚡ " + b.capacity_pct + "% " + (b.status || ""));
-        const fill = document.getElementById("battery-fill");
-        if (fill && b.capacity_pct !== null && b.capacity_pct !== undefined) fill.style.width = (b.capacity_pct || 0) + "%";
-        setVital("vital-temp", b.temperature_c === null || b.temperature_c === undefined
-          ? (hasCachedVitals ? undefined : "— unavailable") : b.temperature_c + "°C" + (data.warning ? " ⚠️ " + data.warning : ""));
-        const m = data.memory || {};
-        setVital("vital-ram", m.total_mb ? "💾 " + Math.round((m.used_mb || 0) / 1024 * 10) / 10 + " / " + Math.round(m.total_mb / 1024 * 10) / 10 + " GB" : (hasCachedVitals ? undefined : "💾 — unavailable"));
-        const s = data.system || {};
-        setVital("vital-uptime", s.uptime_display ? "⏱️ " + s.uptime_display : (hasCachedVitals ? undefined : "⏱️ — unavailable"));
+        renderVitalsPayload(data, hasCachedVitals);
       } catch (e) {
+        setVital("vital-daemon", "🟡 Daemon unreachable");
         if (!hasCachedVitals) {
           setVital("vital-battery", "⚡ — unavailable (daemon unreachable)");
         }
@@ -410,24 +520,7 @@
       }
       if (data.vitals && typeof data.vitals === "object") {
         hasCachedVitals = true;
-        const v = data.vitals;
-        const b = v.battery || {};
-        if (b.capacity_pct !== null && b.capacity_pct !== undefined) {
-          setVital("vital-battery", "⚡ " + b.capacity_pct + "% " + (b.status || ""));
-          const fill = document.getElementById("battery-fill");
-          if (fill) fill.style.width = (b.capacity_pct || 0) + "%";
-        }
-        if (b.temperature_c !== null && b.temperature_c !== undefined) {
-          setVital("vital-temp", b.temperature_c + "°C" + (v.warning ? " ⚠️ " + v.warning : ""));
-        }
-        const m = v.memory || {};
-        if (m.total_mb) {
-          setVital("vital-ram", "💾 " + Math.round((m.used_mb || 0) / 1024 * 10) / 10 + " / " + Math.round(m.total_mb / 1024 * 10) / 10 + " GB");
-        }
-        const s = v.system || {};
-        if (s.uptime_display) {
-          setVital("vital-uptime", "⏱️ " + s.uptime_display);
-        }
+        renderVitalsPayload(data.vitals, true);
       }
       renderServiceUrl("url-avatar", "btn-avatar", "status-avatar", avatarBaseUrl);
       renderServiceUrl("url-nifty", "btn-nifty", "status-nifty", niftyBaseUrl);
@@ -443,32 +536,45 @@
       }
     }
 
-    function toggleAutoSync() {
-      autoSync = !autoSync;
-      const btn = document.getElementById("btn-toggle-autosync");
-      if (btn) btn.textContent = autoSync ? "🔋 Auto-Sync: ON" : "🔋 Auto-Sync: OFF (Battery Saver)";
-      const meta = document.getElementById("last-sync-meta");
-      if (meta) meta.textContent = autoSync ? "Mode: Auto (portal refresh)" : "Mode: Manual Only (0% Idle Drain)";
-    }
-
-    async function syncGithubNow() {
-      const meta = document.getElementById("commit-meta");
+    async function runHostAction(action, pendingMsg, extraBody) {
       if (!daemonBaseUrl) {
-        if (meta) meta.textContent = "Sync unavailable: no host daemon configured (host_daemon_url missing).";
-        return;
+        setVital("commit-meta", "Action unavailable: host daemon URL missing.");
+        return null;
       }
-      if (meta) meta.textContent = "↻ Pulling latest GitHub updates...";
+      setVital("commit-meta", pendingMsg || ("Running " + action + "..."));
       try {
         const res = await fetch(daemonBaseUrl + "/api/host/action", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Host-Token": "cloudhost-sync-token" },
-          body: JSON.stringify({ action: "git_sync" }),
+          headers: { "Content-Type": "application/json", "X-Host-Token": getHostToken() },
+          body: JSON.stringify(Object.assign({ action: action }, extraBody || {})),
         });
-        const data = await res.json();
-        if (meta) meta.textContent = "git_sync: " + (data.message || ("HTTP " + res.status));
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          setVital("commit-meta", action + " rejected (HTTP 401): click Token button to update X-Host-Token.");
+          return null;
+        }
+        setVital("commit-meta", action + ": " + (data.message || ("HTTP " + res.status)));
+        if (action === "recycle_tunnels") {
+          setTimeout(loadLiveEndpoints, 12000);
+        } else {
+          setTimeout(refreshHostVitals, 1500);
+        }
+        return data;
       } catch (e) {
-        if (meta) meta.textContent = "git_sync failed: daemon unreachable.";
+        setVital("commit-meta", action + " failed: daemon unreachable.");
+        return null;
       }
+    }
+
+    async function toggleAutoSync() {
+      const data = await runHostAction("toggle_autosync", "Updating phone Auto-Sync setting...");
+      if (data && typeof data.enabled === "boolean") {
+        renderAutoSyncState(data.enabled);
+      }
+    }
+
+    async function syncGithubNow() {
+      await runHostAction("git_sync", "↻ Syncing CloudPortal, AvatarOps & Nifty from GitHub...");
     }
 
     function openLogsModal(tab) {
@@ -480,7 +586,7 @@
     }
     async function switchLogTab(tab) {
       currentLogTab = tab;
-      ["nifty", "avatar", "watchdog"].forEach((t) => {
+      ["nifty", "avatar", "watchdog", "sync", "daemon", "boot"].forEach((t) => {
         const b = document.getElementById("tab-" + t);
         if (b) b.classList.toggle("active", t === tab);
       });
@@ -493,8 +599,8 @@
       }
       view.textContent = "Loading logs...";
       try {
-        // Daemon's real shape (H-9): ?service=<tab>&lines=40, reply has .lines
-        const res = await fetch(daemonBaseUrl + "/api/host/logs?service=" + encodeURIComponent(tab) + "&lines=40", { cache: "no-store" });
+        // Daemon's real shape (H-9): ?service=<tab>&lines=80, reply has .lines
+        const res = await fetch(daemonBaseUrl + "/api/host/logs?service=" + encodeURIComponent(tab) + "&lines=80", { cache: "no-store" });
         const data = await res.json();
         view.textContent = Array.isArray(data.lines) ? data.lines.join("\n") : (data.error || "No log lines.");
       } catch (e) {

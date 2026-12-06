@@ -158,7 +158,7 @@
     </div>
 
     <div class="info-footer" id="infoFooter">
-      ⚡ AI Influencer Automation & Scheduler Engine.
+      ⚡ Week 4 Couture • AI Studio Generator • Graph API &amp; Media Guard.
     </div>
   </div>
 
@@ -184,7 +184,8 @@
         return scheduleRetry();
       }
       const targetUrl = data[SERVICE_KEY]; // already allowlist-validated
-      if (PortalCommon.isStale(data)) {
+      const isFresh = !PortalCommon.isStale(data);
+      if (!isFresh) {
         setStatus("⚠ Endpoints are STALE (updated " + (data.updated_at || "unknown") + "). Probing before connecting…");
       }
       const row = document.getElementById("actionButtons");
@@ -193,7 +194,7 @@
         bypass.href = targetUrl;
         row.style.display = "flex";
       }
-      const isFresh = !PortalCommon.isStale(data);
+      const health = await PortalCommon.checkTunnelHealth(targetUrl + HEALTH_SUFFIX);
       if (health === "online" || (health === "unknown" && isFresh)) {
         setStatus("Tunnel healthy — connecting…");
         window.location.replace(targetUrl);

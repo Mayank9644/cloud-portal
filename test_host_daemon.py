@@ -92,8 +92,9 @@ class TestBasics(DaemonTestCase):
         status, _, data = self.get("/api/host/vitals")
         self.assertEqual(status, 200)
         self.assertEqual(data["status"], "online")
-        for key in ("battery", "memory", "system", "services", "sources"):
+        for key in ("battery", "memory", "storage", "system", "services", "repos", "autosync_enabled", "app_telemetry", "sources"):
             self.assertIn(key, data)
+        self.assertIn("storage", data["sources"])
         self.assertIn("watchdog", data["services"])
         # Watchdog alive is a real heartbeat check: no heartbeat file on this
         # test machine (default LOG_DIR has none) -> False, not hard-coded True.
@@ -152,6 +153,33 @@ class TestLogs(DaemonTestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(len(data["lines"]), 50)  # invalid -> default 50
 
+    def test_logs_tail_falls_back_to_rotated_backup(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            backup = os.path.join(td, "nifty-analyzer.log.1")
+            active = os.path.join(td, "nifty-analyzer.log")
+            with open(backup, "w") as f:
+                for i in range(20):
+                    f.write(f"old {i}\n")
+            with open(active, "w") as f:
+                for i in range(5):
+                    f.write(f"new {i}\n")
+            with mock.patch.object(host_daemon, "LOG_DIR", td):
+                status, _, data = self.get("/api/host/logs?service=nifty&lines=10")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["lines"], [f"old {i}" for i in range(15, 20)] + [f"new {i}" for i in range(5)])
+
+    def test_expanded_allowed_logs(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "host_daemon.log"), "w") as f:
+                f.write("daemon ok\n")
+            with mock.patch.object(host_daemon, "LOG_DIR", td):
+                for svc in ("daemon", "boot", "sync", "tunnel_daemon"):
+                    status, _, data = self.get(f"/api/host/logs?service={svc}&lines=10")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(data["service"], svc)
+
 
 class TestAuth(DaemonTestCase):
     def test_actions_disabled_when_token_unset(self):
@@ -189,6 +217,37 @@ class TestAuth(DaemonTestCase):
         os.environ["HOST_DAEMON_TOKEN"] = "s3cret-test"
         status, _ = self.post_action({"action": "nonsense"}, headers={"X-Host-Token": "s3cret-test"})
         self.assertEqual(status, 400)
+
+    def test_toggle_autosync_creates_and_removes_marker(self):
+        import tempfile
+        os.environ["HOST_DAEMON_TOKEN"] = "s3cret-test"
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"HOST_APPS_DIR": td}):
+                status, data = self.post_action(
+                    {"action": "toggle_autosync"},
+                    headers={"X-Host-Token": "s3cret-test"},
+                )
+                self.assertEqual(status, 200)
+                self.assertTrue(data["enabled"])
+                self.assertTrue(os.path.exists(os.path.join(td, ".github_autosync_enabled")))
+                status, data = self.post_action(
+                    {"action": "toggle_autosync"},
+                    headers={"X-Host-Token": "s3cret-test"},
+                )
+                self.assertEqual(status, 200)
+                self.assertFalse(data["enabled"])
+                self.assertFalse(os.path.exists(os.path.join(td, ".github_autosync_enabled")))
+
+    def test_restart_daemon_schedules_exit(self):
+        os.environ["HOST_DAEMON_TOKEN"] = "s3cret-test"
+        with mock.patch.object(host_daemon, "_schedule_self_restart") as sched_mock:
+            status, data = self.post_action(
+                {"action": "restart_daemon"},
+                headers={"X-Host-Token": "s3cret-test"},
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["verified"])
+        sched_mock.assert_called_once()
 
     def test_restart_reports_unverified_when_service_down(self):
         os.environ["HOST_DAEMON_TOKEN"] = "s3cret-test"

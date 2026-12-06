@@ -74,6 +74,29 @@ class TestWatchdogProbe(unittest.TestCase):
         port = self.servers["err"].server_address[1]
         self.assertEqual(probe(f"http://127.0.0.1:{port}/"), "500")
 
+    def test_rotate_one_preserves_inode_and_creates_backup(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            log_path = os.path.join(td, "sample.log")
+            with open(log_path, "wb") as f:
+                f.write(b"x" * (5 * 1024 * 1024 + 5000))
+            inode_before = os.stat(log_path).st_ino
+            script = f'source "{WATCHDOG}" >/dev/null 2>&1; rotate_one "{log_path}"'
+            env = dict(os.environ, WATCHDOG_SOURCE_ONLY="1")
+            res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=15)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            inode_after = os.stat(log_path).st_ino
+            self.assertEqual(inode_before, inode_after)
+            self.assertEqual(os.path.getsize(log_path), 0)
+            self.assertTrue(os.path.exists(log_path + ".1"))
+            self.assertEqual(os.path.getsize(log_path + ".1"), 2097152)
+
+    def test_watchdog_monitors_daemon_tunnel(self):
+        with open(WATCHDOG, "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("daemon", src)
+        self.assertIn("8088", src)
+
 
 if __name__ == "__main__":
     unittest.main()
