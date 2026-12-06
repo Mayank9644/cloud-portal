@@ -96,6 +96,9 @@ class TestBasics(DaemonTestCase):
             self.assertIn(key, data)
         self.assertIn("storage", data["sources"])
         self.assertIn("watchdog", data["services"])
+        self.assertIn("github_sync", data["services"])
+        self.assertIn("swap_total_mb", data["memory"])
+        self.assertIn("load_1m", data["system"])
         # Watchdog alive is a real heartbeat check: no heartbeat file on this
         # test machine (default LOG_DIR has none) -> False, not hard-coded True.
         self.assertIn(data["services"]["watchdog"]["alive"], (True, False))
@@ -115,6 +118,18 @@ class TestHonestVitals(DaemonTestCase):
         self.assertIsNone(info["capacity_pct"])   # was fabricated 85
         self.assertIsNone(info["temperature_c"])  # was fabricated 32.0
         self.assertIsNone(info["status"])         # was fabricated "Charging"
+
+    def test_sync_health_reads_backoff_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(host_daemon, "LOG_DIR", td), \
+                 mock.patch.dict(os.environ, {"HOST_APPS_DIR": td}):
+                h0 = host_daemon.get_sync_health()
+                self.assertEqual(h0["consecutive_failures"], 0)
+                with open(os.path.join(td, ".github_sync_backoff"), "w") as f:
+                    f.write("4\n")
+                h1 = host_daemon.get_sync_health()
+                self.assertEqual(h1["consecutive_failures"], 4)
 
     def test_uptime_parser_real_or_null(self):
         info, src = host_daemon.get_uptime_info()

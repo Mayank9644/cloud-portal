@@ -19,7 +19,9 @@ PORTAL_DIR="${PORTAL_DIR:-$HOME_DIR/apps/cloud-portal}"
 TUNNEL_MODE="${TUNNEL_MODE:-quick}"
 SUSTAIN_SECONDS="${SUSTAIN_SECONDS:-120}"
 UNAUTH_SUSTAIN_SECONDS="${UNAUTH_SUSTAIN_SECONDS:-30}"
+ORIGIN_SUSTAIN_SECONDS="${ORIGIN_SUSTAIN_SECONDS:-90}"
 COOLDOWN_SECONDS=45
+NTFY_WARNED=0
 
 # Optional local config (git-ignored): NTFY_TOPIC etc. See local.env.example.
 SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "$PORTAL_DIR/scripts")"
@@ -61,9 +63,54 @@ rotate_logs() {
     rotate_one "$LOG_DIR/tunnel-avatar.log.cf"
     rotate_one "$LOG_DIR/tunnel-nifty.log.cf"
     rotate_one "$LOG_DIR/tunnel-daemon.log.cf"
+    rotate_one "$LOG_DIR/tunnel-named.log"
     rotate_one "$LOG_DIR/host_daemon.log"
     rotate_one "$LOG_DIR/nifty-analyzer.log"
     rotate_one "$LOG_DIR/avatar-ops.log"
+}
+
+PORTAL_LOCK_DIR="$LOG_DIR/.portal_git.lock"
+
+acquire_portal_lock() {
+    local waited=0 lock_mtime now stale
+    while ! mkdir "$PORTAL_LOCK_DIR" 2>/dev/null; do
+        if [ -d "$PORTAL_LOCK_DIR" ]; then
+            lock_mtime=$(stat -c %Y "$PORTAL_LOCK_DIR" 2>/dev/null || stat -f %m "$PORTAL_LOCK_DIR" 2>/dev/null || echo 0)
+            now=$(date +%s)
+            stale=$((now - lock_mtime))
+            if [ "$lock_mtime" -gt 0 ] && [ "$stale" -gt 90 ]; then
+                rmdir "$PORTAL_LOCK_DIR" 2>/dev/null || rm -rf "$PORTAL_LOCK_DIR" 2>/dev/null || true
+                continue
+            fi
+        fi
+        waited=$((waited + 1))
+        if [ "$waited" -ge 30 ]; then
+            return 1
+        fi
+        sleep 1
+    done
+    return 0
+}
+
+release_portal_lock() {
+    rmdir "$PORTAL_LOCK_DIR" 2>/dev/null || true
+}
+
+restart_local_origin() {
+    local svc="$1"
+    if [ "$svc" = "daemon" ]; then
+        log_msg "[Origin-Healer] Restarting wedged host_daemon (:8088)..."
+        pkill -f 'host_daemon\.py$' 2>/dev/null || true
+        if ! tmux list-windows -t cloudhost 2>/dev/null | grep -q "host-daemon"; then
+            python3 "$PORTAL_DIR/host_daemon.py" >> "$LOG_DIR/host_daemon.log" 2>&1 &
+        fi
+    elif [ "$svc" = "avatar" ]; then
+        log_msg "[Origin-Healer] Restarting unresponsive AvatarOps (:8080)..."
+        pkill -f '^\./\.venv_linux/bin/python3 server\.py' 2>/dev/null || true
+    elif [ "$svc" = "nifty" ]; then
+        log_msg "[Origin-Healer] Restarting unresponsive Nifty Analyzer (:5001)..."
+        pkill -f '^\./\.venv_linux/bin/.*gunicorn' 2>/dev/null || true
+    fi
 }
 
 # --- C3: the probe. Returns exactly "000" on any curl failure. ---
@@ -108,11 +155,20 @@ publish_endpoints() {
         host_daemon_line=$(grep -oE '"host_daemon_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" | head -1)
     fi
     local vitals_json
-    vitals_json=$(python3 -c "import sys; sys.path.insert(0, '$PORTAL_DIR'); import host_daemon, json; print(json.dumps(host_daemon.get_vitals()))" 2>/dev/null || echo "{}")
+    vitals_json=$(curl -sS -m 4 http://127.0.0.1:8088/api/host/vitals 2>/dev/null || true)
+    if ! printf '%s' "$vitals_json" | grep -q '"status":'; then
+        vitals_json=$(python3 -c "import sys; sys.path.insert(0, '$PORTAL_DIR'); import host_daemon, json; print(json.dumps(host_daemon.get_vitals()))" 2>/dev/null || echo "{}")
+    fi
 
-    cd "$PORTAL_DIR" || { log_msg "[Watcher-AutoSync] ERROR: cannot cd to $PORTAL_DIR"; return 1; }
+    if ! acquire_portal_lock; then
+        log_msg "[Watcher-AutoSync] Busy lock on $PORTAL_DIR; skipping publish this cycle."
+        return 1
+    fi
+
+    cd "$PORTAL_DIR" || { log_msg "[Watcher-AutoSync] ERROR: cannot cd to $PORTAL_DIR"; release_portal_lock; return 1; }
     if ! git pull --ff-only origin main --quiet; then
         log_msg "[Watcher-AutoSync] ERROR: git pull --ff-only failed; skipping publish this cycle."
+        release_portal_lock
         return 1
     fi
     tmp_json="$PORTAL_DIR/endpoints.json.tmp.$$"
@@ -133,28 +189,33 @@ publish_endpoints() {
     # is configured via local.env / NTFY_TOPIC. GitHub is the source of truth.
     if [ -n "$REALTIME_URL" ]; then
         curl -s -m 5 -X POST -d @"$PORTAL_DIR/endpoints.json" "$REALTIME_URL" >/dev/null 2>&1 || log_msg "[Watcher-AutoSync] WARN: ntfy broadcast failed (non-fatal)."
-    else
+    elif [ "${NTFY_WARNED:-0}" -eq 0 ]; then
+        NTFY_WARNED=1
         log_msg "[Watcher-AutoSync] No NTFY_TOPIC configured; skipping ntfy broadcast."
     fi
 
     git config user.name 'Android Cloud Host'
     git config user.email 'mayank9644@users.noreply.github.com'
-    git add endpoints.json || { log_msg "[Watcher-AutoSync] ERROR: git add failed"; return 1; }
+    git add endpoints.json || { log_msg "[Watcher-AutoSync] ERROR: git add failed"; release_portal_lock; return 1; }
     if ! git commit -m "chore(live): auto-update cloudflare tunnel endpoints [skip ci]" --quiet; then
         log_msg "[Watcher-AutoSync] ERROR: git commit failed"
+        release_portal_lock
         return 1
     fi
     if git push origin main --quiet; then
         log_msg "[Watcher-AutoSync] Pushed endpoints to GitHub (verified push)."
+        release_portal_lock
         return 0
     fi
     log_msg "[Watcher-AutoSync] ERROR: git push failed; retrying once after ff-pull."
     git pull --ff-only origin main --quiet || true
     if git push origin main --quiet; then
         log_msg "[Watcher-AutoSync] Pushed endpoints to GitHub on retry (verified push)."
+        release_portal_lock
         return 0
     fi
     log_msg "[Watcher-AutoSync] ERROR: git push failed after retry. Endpoints NOT published."
+    release_portal_lock
     return 1
 }
 
@@ -164,6 +225,9 @@ main_loop() {
     FAIL_SINCE_NIFTY=0
     FAIL_SINCE_AVATAR=0
     FAIL_SINCE_DAEMON=0
+    ORIGIN_FAIL_NIFTY=0
+    ORIGIN_FAIL_AVATAR=0
+    ORIGIN_FAIL_DAEMON=0
     LAST_RECYCLE_TIME=0
 
     if [ "$TUNNEL_MODE" = "named" ]; then
@@ -175,6 +239,39 @@ main_loop() {
         rotate_logs
         touch "$LOG_DIR/watchdog.heartbeat" 2>/dev/null || true
 
+        # Verify local origin liveness (all modes) before grading tunnels.
+        local_nifty_code=$(probe_status_code "http://127.0.0.1:5001/health")
+        local_avatar_code=$(probe_status_code "http://127.0.0.1:8080/")
+        local_daemon_code=$(probe_status_code "http://127.0.0.1:8088/health")
+
+        if is_failure_code "$local_daemon_code"; then
+            [ "$ORIGIN_FAIL_DAEMON" -eq 0 ] && ORIGIN_FAIL_DAEMON=$NOW
+            if [ $((NOW - ORIGIN_FAIL_DAEMON)) -ge 20 ]; then
+                restart_local_origin daemon
+                ORIGIN_FAIL_DAEMON=0
+            fi
+        else
+            ORIGIN_FAIL_DAEMON=0
+        fi
+        if is_failure_code "$local_nifty_code"; then
+            [ "$ORIGIN_FAIL_NIFTY" -eq 0 ] && ORIGIN_FAIL_NIFTY=$NOW
+            if [ $((NOW - ORIGIN_FAIL_NIFTY)) -ge "$ORIGIN_SUSTAIN_SECONDS" ]; then
+                restart_local_origin nifty
+                ORIGIN_FAIL_NIFTY=0
+            fi
+        else
+            ORIGIN_FAIL_NIFTY=0
+        fi
+        if is_failure_code "$local_avatar_code"; then
+            [ "$ORIGIN_FAIL_AVATAR" -eq 0 ] && ORIGIN_FAIL_AVATAR=$NOW
+            if [ $((NOW - ORIGIN_FAIL_AVATAR)) -ge "$ORIGIN_SUSTAIN_SECONDS" ]; then
+                restart_local_origin avatar
+                ORIGIN_FAIL_AVATAR=0
+            fi
+        else
+            ORIGIN_FAIL_AVATAR=0
+        fi
+
         if [ "$TUNNEL_MODE" != "named" ]; then
             PUB_AVATAR=$(grep -oE '"avatar_ops_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" 2>/dev/null | cut -d'"' -f4)
             PUB_NIFTY=$(grep -oE '"nifty_analyzer_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" 2>/dev/null | cut -d'"' -f4)
@@ -183,15 +280,21 @@ main_loop() {
             CUR_NIFTY=$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/tunnel-nifty.log" 2>/dev/null | tail -n 1)
             CUR_DAEMON=$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/tunnel-daemon.log" 2>/dev/null | tail -n 1)
 
-            if [ -n "$CUR_NIFTY" ] && [ -n "$CUR_AVATAR" ]; then
-                if [ "$CUR_NIFTY" != "$PUB_NIFTY" ] || [ "$CUR_AVATAR" != "$PUB_AVATAR" ] || { [ -n "$CUR_DAEMON" ] && [ "$CUR_DAEMON" != "$PUB_DAEMON" ]; }; then
-                    log_msg "[Watcher-AutoSync] URL change detected: Nifty: $PUB_NIFTY -> $CUR_NIFTY | Avatar: $PUB_AVATAR -> $CUR_AVATAR | Daemon: $PUB_DAEMON -> $CUR_DAEMON"
-                    if publish_endpoints "$CUR_AVATAR" "$CUR_NIFTY" "$CUR_DAEMON"; then
-                        FAIL_SINCE_NIFTY=0; FAIL_SINCE_AVATAR=0; FAIL_SINCE_DAEMON=0
-                        LAST_RECYCLE_TIME=$(date +%s)
-                    else
-                        log_msg "[Watcher-AutoSync] ERROR: publish failed; will retry next loop."
-                    fi
+            TARGET_AVATAR="${CUR_AVATAR:-$PUB_AVATAR}"
+            TARGET_NIFTY="${CUR_NIFTY:-$PUB_NIFTY}"
+            TARGET_DAEMON="${CUR_DAEMON:-$PUB_DAEMON}"
+            url_changed=0
+            if [ -n "$CUR_AVATAR" ] && [ "$CUR_AVATAR" != "$PUB_AVATAR" ]; then url_changed=1; fi
+            if [ -n "$CUR_NIFTY" ] && [ "$CUR_NIFTY" != "$PUB_NIFTY" ]; then url_changed=1; fi
+            if [ -n "$CUR_DAEMON" ] && [ "$CUR_DAEMON" != "$PUB_DAEMON" ]; then url_changed=1; fi
+
+            if [ "$url_changed" -eq 1 ] && [ -n "$TARGET_AVATAR" ] && [ -n "$TARGET_NIFTY" ]; then
+                log_msg "[Watcher-AutoSync] URL change detected: Nifty: $PUB_NIFTY -> $TARGET_NIFTY | Avatar: $PUB_AVATAR -> $TARGET_AVATAR | Daemon: $PUB_DAEMON -> $TARGET_DAEMON"
+                if publish_endpoints "$TARGET_AVATAR" "$TARGET_NIFTY" "$TARGET_DAEMON"; then
+                    FAIL_SINCE_NIFTY=0; FAIL_SINCE_AVATAR=0; FAIL_SINCE_DAEMON=0
+                    LAST_RECYCLE_TIME=$(date +%s)
+                else
+                    log_msg "[Watcher-AutoSync] ERROR: publish failed; will retry next loop."
                 fi
             fi
 
@@ -203,11 +306,22 @@ main_loop() {
                         sleep 30
                         continue
                     fi
-                    # Per-service probes + per-service edge-error tails across ALL 3 tunnels (nifty, avatar, daemon).
+                    # Per-service probes: only recycle a tunnel if its LOCAL origin is healthy
+                    # AND its public edge probe fails or tunnel logs report disconnect/404.
                     for svc in nifty avatar daemon; do
-                        if [ "$svc" = "nifty" ]; then url="$PUB_NIFTY"; path="/health"
-                        elif [ "$svc" = "daemon" ]; then url="$PUB_DAEMON"; path="/health"
-                        else url="$PUB_AVATAR"; path="/"; fi
+                        if [ "$svc" = "nifty" ]; then url="$PUB_NIFTY"; path="/health"; origin_code="$local_nifty_code"
+                        elif [ "$svc" = "daemon" ]; then url="$PUB_DAEMON"; path="/health"; origin_code="$local_daemon_code"
+                        else url="$PUB_AVATAR"; path="/"; origin_code="$local_avatar_code"; fi
+
+                        if is_failure_code "$origin_code"; then
+                            # Origin itself is unhealthy; do not blame/recycle cloudflared.
+                            case "$svc" in
+                                nifty) FAIL_SINCE_NIFTY=0 ;;
+                                avatar) FAIL_SINCE_AVATAR=0 ;;
+                                daemon) FAIL_SINCE_DAEMON=0 ;;
+                            esac
+                            continue
+                        fi
 
                         code="200"
                         if [ -n "$url" ]; then code=$(probe_status_code "$url$path"); fi
@@ -222,7 +336,6 @@ main_loop() {
                         failed=0
                         if is_failure_code "$code" || [ "$edge" -eq 1 ]; then failed=1; fi
 
-                        # Only recycle after sustained failure (30s if server confirmed tunnel deleted, else 120s)
                         threshold="$SUSTAIN_SECONDS"
                         if [ "$unauth" -eq 1 ] && is_failure_code "$code"; then
                             threshold="$UNAUTH_SUSTAIN_SECONDS"
@@ -257,19 +370,6 @@ main_loop() {
                     done
                 fi
             fi
-        fi
-
-        # Local liveness (all modes).
-        if ! curl -s -m 2 http://127.0.0.1:8088/health >/dev/null 2>&1; then
-            log_msg "[Probe] host_daemon not running, starting on :8088..."
-            pkill -f "cloud-portal/host_daemon.py" 2>/dev/null || true
-            python3 "$PORTAL_DIR/host_daemon.py" >> "$LOG_DIR/host_daemon.log" 2>&1 &
-        fi
-        if ! curl -s -m 3 http://127.0.0.1:5001/health >/dev/null 2>&1; then
-            log_msg "[Probe] Nifty :5001/health not responding (supervisor loop owns restart)."
-        fi
-        if ! curl -s -m 3 http://127.0.0.1:8080/ >/dev/null 2>&1; then
-            log_msg "[Probe] AvatarOps :8080 not responding (supervisor loop owns restart)."
         fi
 
         sleep 10

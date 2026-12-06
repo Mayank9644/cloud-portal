@@ -13,6 +13,7 @@ if [ "$SRC_DIR" != "$APP_DIR" ]; then
 fi
 # Backwards-compatible flat copies the tmux windows have always referenced:
 cp "$SRC_DIR/scripts/tunnel_watchdog.sh" "$HOME/apps/tunnel_watchdog.sh"
+cp "$SRC_DIR/scripts/run_tunnel.sh" "$HOME/apps/run_tunnel.sh"
 cp "$SRC_DIR/scripts/run_tunnel_avatar.sh" "$HOME/apps/run_tunnel_avatar.sh"
 cp "$SRC_DIR/scripts/run_tunnel_nifty.sh" "$HOME/apps/run_tunnel_nifty.sh"
 cp "$SRC_DIR/scripts/run_tunnel_daemon.sh" "$HOME/apps/run_tunnel_daemon.sh"

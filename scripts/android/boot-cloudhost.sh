@@ -15,7 +15,7 @@ termux-wake-lock || true
     # If termux-services (runit) is installed, enabled services auto-start
     # with Termux; bring them up explicitly as well when sv exists.
     if command -v sv >/dev/null 2>&1; then
-        for svc in cloudhost-daemon cloudhost-watchdog tunnel-nifty tunnel-avatar tunnel-named; do
+        for svc in cloudhost-daemon cloudhost-watchdog cloudhost-sync avatar-ops nifty-analyzer tunnel-nifty tunnel-avatar tunnel-daemon tunnel-named; do
             sv up "$svc" 2>/dev/null || true
         done
         echo "[$(date)] boot-cloudhost: runit services signalled"

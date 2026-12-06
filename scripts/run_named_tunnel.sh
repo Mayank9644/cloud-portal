@@ -9,8 +9,11 @@ CONFIG="${CLOUDFLARED_CONFIG:-$HOME_DIR/apps/cloud-portal/cloudflared/config.yml
 mkdir -p "$(dirname "$LOG_FILE")"
 BACKOFF=3
 while true; do
-    sz=$(stat -c %s "$LOG_FILE" 2>/dev/null || echo 0)
-    if [ "$sz" -gt 5242880 ]; then mv -f "$LOG_FILE" "$LOG_FILE.1"; : > "$LOG_FILE"; fi
+    sz=$(stat -c %s "$LOG_FILE" 2>/dev/null || stat -f %z "$LOG_FILE" 2>/dev/null || echo 0)
+    if [ "$sz" -gt 5242880 ]; then
+        tail -c 2097152 "$LOG_FILE" > "$LOG_FILE.1" 2>/dev/null || cp -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+        : > "$LOG_FILE"
+    fi
     echo "[$(date)] Starting named tunnel with config $CONFIG..." >> "$LOG_FILE"
     START_TS=$(date +%s)
     cloudflared tunnel --config "$CONFIG" run >> "$LOG_FILE" 2>&1

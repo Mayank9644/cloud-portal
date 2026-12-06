@@ -23,26 +23,33 @@ jobs:
               echo "no url for $key"; fail=1; continue
             fi
             probe_url="$url"
-            if [ "$key" = "host_daemon_url" ]; then probe_url="$url/health"; fi
-            code=$(curl -s -o /dev/null -m 10 -w "%{http_code}" "$probe_url" || echo "000")
+            if [ "$key" = "nifty_analyzer_url" ] || [ "$key" = "host_daemon_url" ]; then
+              probe_url="$url/health"
+            elif [ "$key" = "avatar_ops_url" ]; then
+              probe_url="$url/api/avatars"
+            fi
+            code=$(curl -s -o /dev/null --retry 1 --retry-delay 3 -m 10 -w "%{http_code}" "$probe_url" || echo "000")
             echo "$key $probe_url -> $code"
-            if [ "$code" = "000" ] || [ "$code" -ge 500 ]; then fail=1; fi
+            if [ "$code" = "000" ] || [ "$code" -ge 400 ]; then fail=1; fi
           done
           echo "fail=$fail" >> "$GITHUB_OUTPUT"
-      - name: Open or update the DOWN issue
-        if: steps.probe.outputs.fail == '1'
+      - name: Open, update, or close the DOWN issue
         env:
           GH_TOKEN: ${{ github.token }}
           NTFY_ALERT_TOPIC: ${{ secrets.NTFY_ALERT_TOPIC }}
         run: |
           title="Cloud host DOWN"
           existing=$(gh issue list --search "$title in:title state:open" --json number --jq '.[0].number // empty')
-          body="Scheduled healthcheck: one or more cloud host URLs are unreachable. Check the phone (battery/Termux), then the tunnels. This alert cannot wake the phone."
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body ($(date -u +%FT%TZ))"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
-          if [ -n "${NTFY_ALERT_TOPIC:-}" ]; then
-            curl -s -X POST -d "Cloud host DOWN - see GitHub issue" "https://ntfy.sh/$NTFY_ALERT_TOPIC" || true
+          if [ "${{ steps.probe.outputs.fail }}" = "1" ]; then
+            body="Scheduled healthcheck: one or more cloud host URLs are unreachable. Check the phone (battery/Termux), then the tunnels. This alert cannot wake the phone."
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body ($(date -u +%FT%TZ))"
+            else
+              gh issue create --title "$title" --body "$body"
+            fi
+            if [ -n "${NTFY_ALERT_TOPIC:-}" ]; then
+              curl -s -X POST -d "Cloud host DOWN - see GitHub issue" "https://ntfy.sh/$NTFY_ALERT_TOPIC" || true
+            fi
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Recovered: all cloud host endpoints returned HTTP 200 ($(date -u +%FT%TZ))."
           fi

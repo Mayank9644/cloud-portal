@@ -332,6 +332,9 @@
         <button class="tab-btn" id="tab-sync" onclick="switchLogTab('sync')">Git Sync</button>
         <button class="tab-btn" id="tab-daemon" onclick="switchLogTab('daemon')">Host Daemon</button>
         <button class="tab-btn" id="tab-boot" onclick="switchLogTab('boot')">Boot</button>
+        <button class="tab-btn" id="tab-tunnel_avatar" onclick="switchLogTab('tunnel_avatar')">Tunnel Avatar</button>
+        <button class="tab-btn" id="tab-tunnel_nifty" onclick="switchLogTab('tunnel_nifty')">Tunnel Nifty</button>
+        <button class="tab-btn" id="tab-tunnel_daemon" onclick="switchLogTab('tunnel_daemon')">Tunnel Daemon</button>
       </div>
       <div class="log-viewport" id="log-viewport">Connecting to host log stream...</div>
     </div>
@@ -416,13 +419,16 @@
       }
       const m = v.memory || {};
       if (m.total_mb) {
-        setVital("vital-ram", "💾 " + Math.round((m.used_mb || 0) / 1024 * 10) / 10 + " / " + Math.round(m.total_mb / 1024 * 10) / 10 + " GB");
+        const swapPart = (m.swap_used_mb !== null && m.swap_used_mb !== undefined && m.swap_used_mb > 0)
+          ? " • swap " + Math.round(m.swap_used_mb / 1024 * 10) / 10 + "G" : "";
+        setVital("vital-ram", "💾 " + Math.round((m.used_mb || 0) / 1024 * 10) / 10 + " / " + Math.round(m.total_mb / 1024 * 10) / 10 + " GB" + swapPart);
       } else if (!partialOnly) {
         setVital("vital-ram", "💾 — unavailable");
       }
       const s = v.system || {};
       if (s.uptime_display) {
-        setVital("vital-uptime", "⏱️ " + s.uptime_display);
+        const loadPart = (s.load_1m !== null && s.load_1m !== undefined) ? " • load " + s.load_1m : "";
+        setVital("vital-uptime", "⏱️ " + s.uptime_display + loadPart);
       } else if (!partialOnly) {
         setVital("vital-uptime", "⏱️ — unavailable");
       }
@@ -434,7 +440,16 @@
       }
       const srv = v.services || {};
       if (srv.watchdog) {
-        setVital("vital-daemon", srv.watchdog.alive ? "🟢 Daemon + Watchdog OK" : "⚠️ Watchdog heartbeat stale");
+        let daemonText = srv.watchdog.alive ? "🟢 Watchdog OK" : "⚠️ Watchdog stale";
+        if (srv.tunnels && typeof srv.tunnels === "object") {
+          const vals = [srv.tunnels.avatar, srv.tunnels.nifty, srv.tunnels.daemon];
+          const upCount = vals.filter(Boolean).length;
+          daemonText = (upCount === 3 && srv.watchdog.alive ? "🟢 " : "⚠️ ") + "Tunnels " + upCount + "/3" + (srv.watchdog.alive ? "" : " (WD stale)");
+        }
+        if (srv.github_sync && srv.github_sync.consecutive_failures > 0) {
+          daemonText += " • Sync fail x" + srv.github_sync.consecutive_failures;
+        }
+        setVital("vital-daemon", daemonText);
       }
       if (typeof v.autosync_enabled === "boolean") {
         renderAutoSyncState(v.autosync_enabled);
@@ -586,7 +601,7 @@
     }
     async function switchLogTab(tab) {
       currentLogTab = tab;
-      ["nifty", "avatar", "watchdog", "sync", "daemon", "boot"].forEach((t) => {
+      ["nifty", "avatar", "watchdog", "sync", "daemon", "boot", "tunnel_avatar", "tunnel_nifty", "tunnel_daemon"].forEach((t) => {
         const b = document.getElementById("tab-" + t);
         if (b) b.classList.toggle("active", t === tab);
       });

@@ -1,5 +1,5 @@
 /* Fincept Cloud Host Control — Service Worker */
-const CACHE_NAME = "fincept-cloud-host-v6";
+const CACHE_NAME = "fincept-cloud-host-v7";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

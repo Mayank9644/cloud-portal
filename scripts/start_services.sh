@@ -68,10 +68,10 @@ if [ -n "${AVATAR_OPS_SESSION_KEY:-}" ]; then AVATAR_ENV="$AVATAR_ENV AVATAR_OPS
 AVATAR_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"cd $APPS/avatar-ops \&\& $AVATAR_ENV ./.venv_linux/bin/python3 server.py\"|; s|%LOG%|$LOGS/avatar-ops.log|g")
 tmux new-session -d -s cloudhost -n avatar-ops "$AVATAR_CMD"
 
-# Window 1: Nifty Analyzer (:5001) — invokes venv python3 directly + periodic --max-requests worker recycle for FD/RAM hygiene
-NIFTY_ENV="TZ=$TZ OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES"
+# Window 1: Nifty Analyzer (:5001) — loopback-bound behind Cloudflare with ProxyFix + worker recycle
+NIFTY_ENV="TZ=$TZ OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES TRUST_PROXY=1"
 if [ -n "${NIFTY_API_KEY:-}" ]; then NIFTY_ENV="$NIFTY_ENV NIFTY_API_KEY='$NIFTY_API_KEY'"; fi
-NIFTY_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"cd $APPS/nifty-analyzer \&\& $NIFTY_ENV ./.venv_linux/bin/python3 -m gunicorn app:app --workers 1 --threads 8 --timeout 180 --max-requests 1200 --max-requests-jitter 120 --bind 0.0.0.0:5001\"|; s|%LOG%|$LOGS/nifty-analyzer.log|g")
+NIFTY_CMD=$(printf '%s' "$BACKOFF_SNIPPET" | sed "s|%CMD%|proot-distro login ubuntu --shared-tmp -- bash -c \"cd $APPS/nifty-analyzer \&\& $NIFTY_ENV ./.venv_linux/bin/python3 -m gunicorn app:app --workers 1 --threads 8 --timeout 180 --graceful-timeout 30 --keep-alive 5 --max-requests 1200 --max-requests-jitter 120 --bind 127.0.0.1:5001\"|; s|%LOG%|$LOGS/nifty-analyzer.log|g")
 tmux new-window -t cloudhost:1 -n nifty-analyzer "$NIFTY_CMD"
 
 # Window 2: Host Daemon (:8088)
@@ -81,17 +81,17 @@ tmux new-window -t cloudhost:2 -n host-daemon "while true; do python3 $APPS/clou
 tmux new-window -t cloudhost:3 -n github-sync "while true; do bash $APPS/cloud-portal/scripts/github_auto_deploy.sh >> $LOGS/github_sync.log 2>&1; sleep 5; done"
 
 if [ "$TUNNEL_MODE" = "named" ]; then
-    tmux new-window -t cloudhost:4 -n tunnel-named "bash $APPS/cloud-portal/scripts/run_named_tunnel.sh"
+    tmux new-window -t cloudhost:4 -n tunnel-named "while true; do bash $APPS/cloud-portal/scripts/run_named_tunnel.sh; sleep 3; done"
     NEXT=5
 else
-    tmux new-window -t cloudhost:4 -n tunnel-avatar "bash $APPS/cloud-portal/scripts/run_tunnel_avatar.sh"
-    tmux new-window -t cloudhost:5 -n tunnel-nifty "bash $APPS/cloud-portal/scripts/run_tunnel_nifty.sh"
-    tmux new-window -t cloudhost:6 -n tunnel-daemon "bash $APPS/cloud-portal/scripts/run_tunnel_daemon.sh"
+    tmux new-window -t cloudhost:4 -n tunnel-avatar "while true; do bash $APPS/cloud-portal/scripts/run_tunnel_avatar.sh; sleep 3; done"
+    tmux new-window -t cloudhost:5 -n tunnel-nifty "while true; do bash $APPS/cloud-portal/scripts/run_tunnel_nifty.sh; sleep 3; done"
+    tmux new-window -t cloudhost:6 -n tunnel-daemon "while true; do bash $APPS/cloud-portal/scripts/run_tunnel_daemon.sh; sleep 3; done"
     NEXT=7
 fi
 
-# Last window: watchdog
-tmux new-window -t cloudhost:$NEXT -n watchdog "bash $APPS/cloud-portal/scripts/tunnel_watchdog.sh"
+# Last window: watchdog (auto-respawns cleanly on upgrades)
+tmux new-window -t cloudhost:$NEXT -n watchdog "while true; do bash $APPS/cloud-portal/scripts/tunnel_watchdog.sh; sleep 3; done"
 
 if tmux has-session -t cloudhost 2>/dev/null; then
     echo "[$(date)] cloudhost session started: $(tmux list-windows -t cloudhost | wc -l) windows."

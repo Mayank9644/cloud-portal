@@ -161,7 +161,7 @@ def get_battery_info():
 
 def get_memory_info():
     """Returns (info_dict, source). Reads /proc/meminfo only; no fallbacks."""
-    total = avail = None
+    total = avail = swap_total = swap_free = None
     try:
         with open("/proc/meminfo") as f:
             for line in f:
@@ -169,16 +169,30 @@ def get_memory_info():
                     total = int(line.split()[1]) // 1024
                 elif line.startswith("MemAvailable:"):
                     avail = int(line.split()[1]) // 1024
+                elif line.startswith("SwapTotal:"):
+                    swap_total = int(line.split()[1]) // 1024
+                elif line.startswith("SwapFree:"):
+                    swap_free = int(line.split()[1]) // 1024
     except Exception:
-        total = avail = None
+        total = avail = swap_total = swap_free = None
     if total is None or avail is None:
-        return {"total_mb": None, "used_mb": None, "free_mb": None, "used_pct": None}, "unavailable"
+        return {
+            "total_mb": None,
+            "used_mb": None,
+            "free_mb": None,
+            "used_pct": None,
+            "swap_total_mb": None,
+            "swap_used_mb": None,
+        }, "unavailable"
     used = max(0, total - avail)
+    swap_used = max(0, swap_total - swap_free) if (swap_total is not None and swap_free is not None) else None
     return {
         "total_mb": total,
         "used_mb": used,
         "free_mb": avail,
         "used_pct": round(used / max(1, total) * 100, 1),
+        "swap_total_mb": swap_total,
+        "swap_used_mb": swap_used,
     }, "proc"
 
 
@@ -195,14 +209,28 @@ def get_uptime_info():
             up_secs = int(time.clock_gettime(time.CLOCK_BOOTTIME))
         except Exception:
             up_secs = None
+    load_1m = load_5m = None
+    try:
+        l1, l5, _ = os.getloadavg()
+        load_1m = round(l1, 2)
+        load_5m = round(l5, 2)
+    except Exception:
+        pass
     if up_secs is None:
-        return {"uptime_seconds": None, "uptime_display": None}, "unavailable"
+        return {
+            "uptime_seconds": None,
+            "uptime_display": None,
+            "load_1m": load_1m,
+            "load_5m": load_5m,
+        }, "unavailable"
     days = up_secs // 86400
     hours = (up_secs % 86400) // 3600
     mins = (up_secs % 3600) // 60
     return {
         "uptime_seconds": up_secs,
         "uptime_display": f"{days}d {hours}h {mins}m",
+        "load_1m": load_1m,
+        "load_5m": load_5m,
     }, "proc"
 
 
@@ -233,6 +261,49 @@ def _http_status(url, timeout=1.5):
         return None
 
 
+def get_tunnel_processes():
+    """Check running cloudflared tunnel processes via /proc without spawning subprocesses."""
+    if not os.path.isdir("/proc"):
+        return None
+    found = {"avatar": False, "nifty": False, "daemon": False}
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/cmdline", "rb") as f:
+                    cmd = f.read(1024).replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            except Exception:
+                continue
+            if "cloudflared" not in cmd:
+                continue
+            if "127.0.0.1:8080" in cmd:
+                found["avatar"] = True
+            if "127.0.0.1:5001" in cmd:
+                found["nifty"] = True
+            if "127.0.0.1:8088" in cmd:
+                found["daemon"] = True
+    except Exception:
+        return None
+    return found
+
+
+def get_sync_health():
+    """Read GitHub auto-sync failure backoff counter and enabled flag."""
+    fails = 0
+    backoff_path = os.path.join(LOG_DIR, ".github_sync_backoff")
+    if os.path.isfile(backoff_path):
+        try:
+            with open(backoff_path, "r", encoding="utf-8", errors="ignore") as f:
+                fails = max(0, int((f.read().strip() or "0")))
+        except Exception:
+            fails = 0
+    return {
+        "autosync_enabled": os.path.exists(_autosync_flag_path()),
+        "consecutive_failures": fails,
+    }
+
+
 def get_service_status():
     services = {}
     for name, port, path in (
@@ -254,6 +325,10 @@ def get_service_status():
             "http_status": http_status,
         }
     services["watchdog"] = {"alive": get_watchdog_alive()}
+    tunnels = get_tunnel_processes()
+    if tunnels is not None:
+        services["tunnels"] = tunnels
+    services["github_sync"] = get_sync_health()
     return services
 
 
@@ -483,9 +558,24 @@ def do_git_sync():
 
 
 class HostDaemonHandler(BaseHTTPRequestHandler):
-    server_version = "HostDaemon/2.0"
+    server_version = "HostDaemon/2.1"
+
+    def setup(self):
+        super().setup()
+        try:
+            self.request.settimeout(15.0)
+        except Exception:
+            pass
 
     def log_message(self, format, *args):  # noqa: A002 - stdlib signature
+        # Suppress repetitive loopback /health 200 chatter so logs stay readable.
+        if (
+            self.client_address[0] == "127.0.0.1"
+            and len(args) >= 2
+            and str(args[0]).startswith("GET /health ")
+            and str(args[1]) == "200"
+        ):
+            return
         sys.stderr.write(
             "%s - - [%s] %s\n"
             % (self.client_address[0], self.log_date_time_string(), format % args)
@@ -493,15 +583,18 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
 
     def _send(self, status=200, payload=None, raw=None):
         body = raw if raw is not None else json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Access-Control-Allow-Origin", cors_origin())
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Host-Token, Authorization")
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Access-Control-Allow-Origin", cors_origin())
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Host-Token, Authorization")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_OPTIONS(self):
         self._send(200, raw=b"")
@@ -631,12 +724,16 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
             flag_path = _autosync_flag_path()
             desired = payload.get("enabled")
             enable = (not os.path.exists(flag_path)) if desired is None else bool(desired)
-            os.makedirs(os.path.dirname(flag_path), exist_ok=True)
-            if enable:
-                with open(flag_path, "w", encoding="utf-8") as f:
-                    f.write("enabled\n")
-            elif os.path.exists(flag_path):
-                os.remove(flag_path)
+            try:
+                os.makedirs(os.path.dirname(flag_path), exist_ok=True)
+                if enable:
+                    with open(flag_path, "w", encoding="utf-8") as f:
+                        f.write("enabled\n")
+                elif os.path.exists(flag_path):
+                    os.remove(flag_path)
+            except OSError as e:
+                self._send(500, {"status": "error", "action": action, "error": f"failed to update flag: {e}"})
+                return
             self._send(200, {
                 "status": "ok",
                 "action": action,
@@ -657,13 +754,17 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
             return
 
 
+class _ReuseThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def create_server(host=None, port=None):
     if host is None:
         host = os.environ.get("HOST_DAEMON_BIND", "127.0.0.1")
     if port is None:
         port = int(os.environ.get("HOST_DAEMON_PORT", "8088"))
-    server = ThreadingHTTPServer((host, port), HostDaemonHandler)
-    server.daemon_threads = True
+    server = _ReuseThreadingHTTPServer((host, port), HostDaemonHandler)
     return server
 
 

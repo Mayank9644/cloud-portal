@@ -97,6 +97,19 @@ class TestWatchdogProbe(unittest.TestCase):
         self.assertIn("daemon", src)
         self.assertIn("8088", src)
 
+    def test_portal_lock_acquire_and_stale_recovery(self):
+        import tempfile, time
+        with tempfile.TemporaryDirectory() as td:
+            lock_dir = os.path.join(td, ".portal_git.lock")
+            os.mkdir(lock_dir)
+            old = time.time() - 180
+            os.utime(lock_dir, (old, old))
+            script = f'LOG_DIR="{td}" WATCHDOG_SOURCE_ONLY=1 source "{WATCHDOG}" >/dev/null 2>&1; acquire_portal_lock && echo ACQUIRED && release_portal_lock'
+            res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), "ACQUIRED")
+            self.assertFalse(os.path.exists(lock_dir))
+
 
 if __name__ == "__main__":
     unittest.main()
