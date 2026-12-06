@@ -1,8 +1,12 @@
 /* Fincept Cloud Host Control — Service Worker */
-const CACHE_NAME = "fincept-cloud-host-v7";
+const CACHE_NAME = "fincept-cloud-host-v8";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
+  "./avatar-ops/",
+  "./avatar-ops/index.html",
+  "./nifty-analyzer/",
+  "./nifty-analyzer/index.html",
   "./manifest.json",
   "./assets/icon.svg",
   "./assets/portal-common.js"
@@ -24,6 +28,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const reqUrl = new URL(event.request.url);
+  if (reqUrl.protocol !== "http:" && reqUrl.protocol !== "https:") return;
 
   // Network-first for live dynamic data (endpoints, APIs, tunnel queries,
   // cache-busting queries). Audit M-8: on network failure, fall back to the

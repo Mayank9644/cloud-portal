@@ -558,7 +558,8 @@ def do_git_sync():
 
 
 class HostDaemonHandler(BaseHTTPRequestHandler):
-    server_version = "HostDaemon/2.1"
+    server_version = "HostDaemon/2.2"
+    protocol_version = "HTTP/1.1"
 
     def setup(self):
         super().setup()
@@ -583,11 +584,15 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
 
     def _send(self, status=200, payload=None, raw=None):
         body = raw if raw is not None else json.dumps(payload).encode("utf-8")
+        if status >= 400:
+            # Close malformed/error streams cleanly before persistent reuse.
+            self.close_connection = True
         try:
             self.send_response(status)
             self.send_header("Access-Control-Allow-Origin", cors_origin())
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Host-Token, Authorization")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -718,7 +723,24 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "action": action,
                 "message": message,
                 "output_tail": tail,
+                "repos": get_git_status_summary(),
                 "verified": ok,
+            })
+        elif action == "restart_watchdog":
+            _pkill(r"tunnel_watchdog\.sh")
+            self._send(200, {
+                "status": "ok",
+                "action": action,
+                "message": "Watchdog restart signal sent; supervisor will respawn it",
+                "verified": True,
+            })
+        elif action == "restart_sync":
+            _pkill(r"github_auto_deploy\.sh")
+            self._send(200, {
+                "status": "ok",
+                "action": action,
+                "message": "Auto-sync loop restart signal sent; supervisor will respawn it",
+                "verified": True,
             })
         elif action == "toggle_autosync":
             flag_path = _autosync_flag_path()

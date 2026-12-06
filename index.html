@@ -158,10 +158,31 @@
     .tool-tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #818cf8; }
     .card h2 { font-size: 19px; margin: 8px 0; }
     .card p { color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
+    .url-row {
+      display: flex; align-items: stretch; gap: 8px; margin-bottom: 14px;
+    }
     .url-box {
+      flex: 1;
       background: rgba(0,0,0,0.3); border: 1px solid var(--border);
       padding: 9px 11px; border-radius: 8px; font-family: monospace; font-size: 11.5px;
-      color: #cbd5e1; word-break: break-all; margin-bottom: 14px;
+      color: #cbd5e1; word-break: break-all; display: flex; align-items: center;
+    }
+    .btn-mini {
+      padding: 7px 11px; border-radius: 8px; font-size: 11.5px; white-space: nowrap;
+    }
+    .log-toolbar {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      padding: 10px 20px; background: #0b1120; border-bottom: 1px solid var(--border);
+    }
+    .log-input {
+      flex: 1; min-width: 150px; background: #060911; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+      font-size: 12px; font-family: monospace; outline: none;
+    }
+    .log-input:focus { border-color: var(--accent1); }
+    .log-select {
+      background: #060911; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 8px; font-size: 12px; cursor: pointer;
     }
     .footer { text-align: center; margin-top: 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 
@@ -204,6 +225,7 @@
       <div class="badge"><span class="dot"></span> <span id="host-name">Samsung Galaxy Z Fold3 • 24/7 Cloud Host</span></div>
       <h1>Cloud Host Control Center</h1>
       <p class="sub" id="updated-at">Resolving live tunnel telemetry...</p>
+      <p class="sub" id="refresh-pill" style="font-size:11.5px;margin-top:4px;font-family:monospace;">Auto-refresh: Active (30s endpoints • 60s vitals)</p>
     </div>
 
     <!-- Executive Telemetry HUD -->
@@ -255,15 +277,23 @@
         <button class="btn outline" onclick="runHostAction('recycle_tunnels', 'Recycling Cloudflare tunnels...')">
           🌐 Recycle Tunnels
         </button>
+        <button class="btn outline" onclick="runHostAction('restart_watchdog', 'Restarting Tunnel Watchdog...')">
+          🛡️ Restart Watchdog
+        </button>
         <button class="btn outline" onclick="openLogsModal('nifty')">
           📋 Diagnostics &amp; Live Logs
         </button>
-        <button class="btn outline" onclick="refreshHostVitals()">
-          ↻ Refresh Vitals
+        <button class="btn outline" onclick="manualFullRefresh()">
+          ↻ Refresh All
         </button>
         <button class="btn outline" onclick="promptHostToken()" title="Set or update X-Host-Token">
           🔑 Token
         </button>
+      </div>
+      <div class="url-row" style="margin-top:12px;margin-bottom:0;align-items:center;">
+        <div class="url-box" id="url-daemon">Daemon tunnel: Resolving...</div>
+        <span id="status-daemon" style="font-size:11px;font-family:monospace;color:#94a3b8;white-space:nowrap;">🟡 Probing...</span>
+        <button class="btn outline btn-mini" id="copy-daemon" onclick="copyServiceUrl('daemon', this)">📋 Copy</button>
       </div>
       <div class="meta-row">
         <span id="commit-meta">Repos: Connecting to phone host...</span>
@@ -282,7 +312,10 @@
           <h2>AvatarOps Engine</h2>
           <p>AI Influencer Studio, Week 4 Couture Plan, Meta Graph API, Media Guard Dedup, Persona Agent &amp; Encrypted Session Vault.</p>
           <div id="meta-avatar" style="font-size:11.5px;font-family:monospace;color:#a5b4fc;margin-bottom:10px;">Telemetry: waiting for host daemon...</div>
-          <div class="url-box" id="url-avatar">Resolving tunnel...</div>
+          <div class="url-row">
+            <div class="url-box" id="url-avatar">Resolving tunnel...</div>
+            <button class="btn outline btn-mini" onclick="copyServiceUrl('avatar', this)">📋 Copy</button>
+          </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <a id="btn-avatar" href="./avatar-ops/" class="btn" style="flex:1;" target="_blank">Launch AvatarOps →</a>
@@ -298,7 +331,10 @@
           <h2>Nifty 50 Analyzer</h2>
           <p>V8 Selection Engine, Nifty 500 Breadth, FII/DII &amp; IPO Flows, Options Payoff, Strategy Lab, ORB Trading Bot &amp; Journal.</p>
           <div id="meta-nifty" style="font-size:11.5px;font-family:monospace;color:#6ee7b7;margin-bottom:10px;">Telemetry: waiting for host daemon...</div>
-          <div class="url-box" id="url-nifty">Resolving tunnel...</div>
+          <div class="url-row">
+            <div class="url-box" id="url-nifty">Resolving tunnel...</div>
+            <button class="btn outline btn-mini" onclick="copyServiceUrl('nifty', this)">📋 Copy</button>
+          </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <a id="btn-nifty" href="./nifty-analyzer/" class="btn green" style="flex:1;" target="_blank">Launch Nifty Analyzer →</a>
@@ -336,6 +372,17 @@
         <button class="tab-btn" id="tab-tunnel_nifty" onclick="switchLogTab('tunnel_nifty')">Tunnel Nifty</button>
         <button class="tab-btn" id="tab-tunnel_daemon" onclick="switchLogTab('tunnel_daemon')">Tunnel Daemon</button>
       </div>
+      <div class="log-toolbar">
+        <input id="log-filter" class="log-input" type="search" placeholder="Filter log lines..." oninput="renderFilteredLogs()" />
+        <select id="log-lines" class="log-select" onchange="switchLogTab(currentLogTab)">
+          <option value="50">50 lines</option>
+          <option value="100" selected>100 lines</option>
+          <option value="200">200 lines</option>
+        </select>
+        <button id="btn-live-logs" class="btn outline btn-mini" onclick="toggleLiveLogs()">⏱️ Live: OFF</button>
+        <button class="btn outline btn-mini" onclick="copyLogLines(this)">📋 Copy</button>
+        <span id="log-count" style="font-size:11px;font-family:monospace;color:var(--muted);"></span>
+      </div>
       <div class="log-viewport" id="log-viewport">Connecting to host log stream...</div>
     </div>
   </div>
@@ -358,6 +405,12 @@
     let daemonBaseUrl = "";
     let currentLogTab = "nifty";
     let autoSync = false;
+    let lastVitalsFetchAt = 0;
+    let lastEndpointsFetchAt = 0;
+    let vitalsAbortCtrl = null;
+    let logsAbortCtrl = null;
+    let rawLogLines = [];
+    let liveLogsTimer = null;
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
@@ -455,11 +508,7 @@
         renderAutoSyncState(v.autosync_enabled);
       }
       if (v.repos && typeof v.repos === "object") {
-        const parts = [];
-        if (v.repos.cloud_portal && v.repos.cloud_portal.commit) parts.push("Portal " + v.repos.cloud_portal.commit);
-        if (v.repos.avatar_ops && v.repos.avatar_ops.commit) parts.push("AvatarOps " + v.repos.avatar_ops.commit);
-        if (v.repos.nifty_analyzer && v.repos.nifty_analyzer.commit) parts.push("Nifty " + v.repos.nifty_analyzer.commit);
-        if (parts.length) setVital("commit-meta", "Commits: " + parts.join(" • "));
+        renderRepoCommits(v.repos);
       }
       const tel = v.app_telemetry || {};
       if (tel.avatar_ops) {
@@ -473,7 +522,29 @@
       }
     }
 
-    async function refreshHostVitals() {
+    function renderRepoCommits(repos) {
+      if (!repos || typeof repos !== "object") return;
+      const parts = [];
+      if (repos.cloud_portal && repos.cloud_portal.commit) parts.push("Portal " + repos.cloud_portal.commit);
+      if (repos.avatar_ops && repos.avatar_ops.commit) parts.push("AvatarOps " + repos.avatar_ops.commit);
+      if (repos.nifty_analyzer && repos.nifty_analyzer.commit) parts.push("Nifty " + repos.nifty_analyzer.commit);
+      if (parts.length) setVital("commit-meta", "Commits: " + parts.join(" • "));
+    }
+
+    async function copyServiceUrl(svc, btnEl) {
+      const target = svc === "avatar" ? avatarBaseUrl : (svc === "nifty" ? niftyBaseUrl : daemonBaseUrl);
+      if (!target || !navigator.clipboard) return;
+      try {
+        await navigator.clipboard.writeText(target);
+        if (btnEl) {
+          const orig = btnEl.textContent;
+          btnEl.textContent = "✓ Copied";
+          setTimeout(() => { btnEl.textContent = orig; }, 1400);
+        }
+      } catch (e) {}
+    }
+
+    async function refreshHostVitals(force) {
       if (!daemonBaseUrl) {
         if (!hasCachedVitals) {
           setVital("vital-battery", "⚡ — unavailable (no host daemon configured)");
@@ -485,12 +556,21 @@
         }
         return;
       }
+      const now = Date.now();
+      if (!force && (now - lastVitalsFetchAt) < 15000) return;
+      lastVitalsFetchAt = now;
+      if (vitalsAbortCtrl) vitalsAbortCtrl.abort();
+      vitalsAbortCtrl = new AbortController();
       try {
-        const res = await fetch(daemonBaseUrl + "/api/host/vitals", { cache: "no-store" });
+        const res = await fetch(daemonBaseUrl + "/api/host/vitals", {
+          cache: "no-store",
+          signal: vitalsAbortCtrl.signal,
+        });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         renderVitalsPayload(data, hasCachedVitals);
       } catch (e) {
+        if (e && e.name === "AbortError") return;
         setVital("vital-daemon", "🟡 Daemon unreachable");
         if (!hasCachedVitals) {
           setVital("vital-battery", "⚡ — unavailable (daemon unreachable)");
@@ -498,29 +578,43 @@
       }
     }
 
-    function renderServiceUrl(boxId, btnId, statusId, url, label) {
+    function renderServiceUrl(boxId, btnId, statusId, url, probePath, prefixLabel, forceProbe) {
       const box = document.getElementById(boxId);
       const btn = document.getElementById(btnId);
       const statusEl = document.getElementById(statusId);
-      box.textContent = "";
-      if (!url) { box.textContent = "No validated tunnel URL available."; return; }
-      const a = document.createElement("a");
-      a.textContent = "🔗 " + url;               // textContent: no injection
-      a.href = url;                               // url already allowlist-validated
-      a.target = "_blank"; a.rel = "noopener noreferrer";
-      a.style.color = "#cbd5e1"; a.style.textDecoration = "none";
-      box.appendChild(a);
-      if (btn) btn.href = url;
-      // Probe: opaque/no-cors results are "unknown", never "online" (M-4).
-      PortalCommon.checkTunnelHealth(url).then((health) => {
-        if (!statusEl) return;
-        statusEl.textContent = health === "online" ? "🟢 Online"
-          : health === "unknown" ? "🟢 Online (edge connected)"
-          : "🔴 Sleeping/Offline";
-      });
+      if (!box) return;
+      const prevUrl = box.dataset.url || "";
+      if (!url) {
+        if (prevUrl !== "") {
+          box.dataset.url = "";
+          box.textContent = (prefixLabel || "") + "No validated tunnel URL available.";
+        }
+        if (statusEl) statusEl.textContent = "🔴 Missing";
+        return;
+      }
+      if (prevUrl !== url) {
+        box.dataset.url = url;
+        box.textContent = "";
+        const a = document.createElement("a");
+        a.textContent = (prefixLabel || "🔗 ") + url; // textContent: no injection
+        a.href = url;                                  // url already allowlist-validated
+        a.target = "_blank"; a.rel = "noopener noreferrer";
+        a.style.color = "#cbd5e1"; a.style.textDecoration = "none";
+        box.appendChild(a);
+        if (btn) btn.href = url;
+      }
+      if (prevUrl !== url || forceProbe) {
+        PortalCommon.probeEndpoint(url + (probePath || "/")).then((probe) => {
+          if (!statusEl) return;
+          const ms = probe.latencyMs ? " • " + probe.latencyMs + "ms" : "";
+          statusEl.textContent = probe.status === "online" ? ("🟢 Online" + ms)
+            : probe.status === "unknown" ? ("🟢 Edge OK" + ms)
+            : "🔴 Sleeping/Offline";
+        });
+      }
     }
 
-    function applyEndpoints(data) {
+    function applyEndpoints(data, forceProbe) {
       if (!data) return;
       avatarBaseUrl = data.avatar_ops_url || "";
       niftyBaseUrl = data.nifty_analyzer_url || "";
@@ -537,18 +631,25 @@
         hasCachedVitals = true;
         renderVitalsPayload(data.vitals, true);
       }
-      renderServiceUrl("url-avatar", "btn-avatar", "status-avatar", avatarBaseUrl);
-      renderServiceUrl("url-nifty", "btn-nifty", "status-nifty", niftyBaseUrl);
-      refreshHostVitals();
+      renderServiceUrl("url-avatar", "btn-avatar", "status-avatar", avatarBaseUrl, "/", "🔗 ", forceProbe);
+      renderServiceUrl("url-nifty", "btn-nifty", "status-nifty", niftyBaseUrl, "/health", "🔗 ", forceProbe);
+      renderServiceUrl("url-daemon", null, "status-daemon", daemonBaseUrl, "/health", "🛡️ Daemon: ", forceProbe);
+      refreshHostVitals(Boolean(forceProbe));
     }
 
-    async function loadLiveEndpoints() {
+    async function loadLiveEndpoints(force) {
+      lastEndpointsFetchAt = Date.now();
       const data = await PortalCommon.resolveEndpoints("./endpoints.json");
-      if (data) applyEndpoints(data);
-      else {
+      if (data) applyEndpoints(data, Boolean(force));
+      else if (!avatarBaseUrl && !niftyBaseUrl) {
         const updEl = document.getElementById("updated-at");
         if (updEl) updEl.textContent = "Could not resolve any validated endpoints.";
       }
+    }
+
+    async function manualFullRefresh() {
+      setVital("updated-at", "Refreshing endpoints, probes, and host vitals...");
+      await loadLiveEndpoints(true);
     }
 
     async function runHostAction(action, pendingMsg, extraBody) {
@@ -569,10 +670,11 @@
           return null;
         }
         setVital("commit-meta", action + ": " + (data.message || ("HTTP " + res.status)));
+        if (data.repos) renderRepoCommits(data.repos);
         if (action === "recycle_tunnels") {
-          setTimeout(loadLiveEndpoints, 12000);
+          setTimeout(() => loadLiveEndpoints(true), 12000);
         } else {
-          setTimeout(refreshHostVitals, 1500);
+          setTimeout(() => refreshHostVitals(true), 1500);
         }
         return data;
       } catch (e) {
@@ -592,14 +694,67 @@
       await runHostAction("git_sync", "↻ Syncing CloudPortal, AvatarOps & Nifty from GitHub...");
     }
 
+    function renderFilteredLogs() {
+      const view = document.getElementById("log-viewport");
+      const filterEl = document.getElementById("log-filter");
+      const countEl = document.getElementById("log-count");
+      if (!view) return;
+      const needle = (filterEl ? filterEl.value : "").trim().toLowerCase();
+      const matched = needle
+        ? rawLogLines.filter((line) => line.toLowerCase().includes(needle))
+        : rawLogLines;
+      view.textContent = matched.length ? matched.join("\n") : (rawLogLines.length ? "[No lines match filter]" : "No log lines.");
+      if (countEl) {
+        countEl.textContent = matched.length + " / " + rawLogLines.length + " lines";
+      }
+      view.scrollTop = view.scrollHeight;
+    }
+
+    async function copyLogLines(btnEl) {
+      const view = document.getElementById("log-viewport");
+      if (!view || !navigator.clipboard) return;
+      try {
+        await navigator.clipboard.writeText(view.textContent || "");
+        if (btnEl) {
+          const orig = btnEl.textContent;
+          btnEl.textContent = "✓ Copied";
+          setTimeout(() => { btnEl.textContent = orig; }, 1400);
+        }
+      } catch (e) {}
+    }
+
+    function toggleLiveLogs(forceOff) {
+      const btn = document.getElementById("btn-live-logs");
+      if (liveLogsTimer || forceOff) {
+        if (liveLogsTimer) clearInterval(liveLogsTimer);
+        liveLogsTimer = null;
+        if (btn) {
+          btn.textContent = "⏱️ Live: OFF";
+          btn.classList.remove("active-warn");
+        }
+        return;
+      }
+      if (btn) {
+        btn.textContent = "🔴 Live: 5s ON";
+        btn.classList.add("active-warn");
+      }
+      liveLogsTimer = setInterval(() => {
+        if (!document.hidden && document.getElementById("logs-modal").style.display === "flex") {
+          switchLogTab(currentLogTab, true);
+        }
+      }, 5000);
+    }
+
     function openLogsModal(tab) {
       document.getElementById("logs-modal").style.display = "flex";
       switchLogTab(tab || "nifty");
     }
     function closeLogsModal() {
+      toggleLiveLogs(true);
+      if (logsAbortCtrl) logsAbortCtrl.abort();
       document.getElementById("logs-modal").style.display = "none";
     }
-    async function switchLogTab(tab) {
+    async function switchLogTab(tab, silent) {
       currentLogTab = tab;
       ["nifty", "avatar", "watchdog", "sync", "daemon", "boot", "tunnel_avatar", "tunnel_nifty", "tunnel_daemon"].forEach((t) => {
         const b = document.getElementById("tab-" + t);
@@ -609,23 +764,53 @@
       if (title) title.textContent = "(" + tab + ")";
       const view = document.getElementById("log-viewport");
       if (!daemonBaseUrl) {
+        rawLogLines = [];
         view.textContent = "Logs unavailable: no host daemon configured (host_daemon_url missing in endpoints.json).";
         return;
       }
-      view.textContent = "Loading logs...";
+      if (!silent) view.textContent = "Loading logs...";
+      const depthEl = document.getElementById("log-lines");
+      const nLines = depthEl ? (parseInt(depthEl.value, 10) || 100) : 100;
+      if (logsAbortCtrl) logsAbortCtrl.abort();
+      logsAbortCtrl = new AbortController();
       try {
-        // Daemon's real shape (H-9): ?service=<tab>&lines=80, reply has .lines
-        const res = await fetch(daemonBaseUrl + "/api/host/logs?service=" + encodeURIComponent(tab) + "&lines=80", { cache: "no-store" });
+        const res = await fetch(
+          daemonBaseUrl + "/api/host/logs?service=" + encodeURIComponent(tab) + "&lines=" + nLines,
+          { cache: "no-store", signal: logsAbortCtrl.signal }
+        );
         const data = await res.json();
-        view.textContent = Array.isArray(data.lines) ? data.lines.join("\n") : (data.error || "No log lines.");
+        if (Array.isArray(data.lines)) {
+          rawLogLines = data.lines;
+          renderFilteredLogs();
+        } else {
+          rawLogLines = [];
+          view.textContent = data.error || "No log lines.";
+        }
       } catch (e) {
+        if (e && e.name === "AbortError") return;
         view.textContent = "Logs unavailable: daemon unreachable.";
       }
     }
 
-    loadLiveEndpoints();
-    setInterval(loadLiveEndpoints, 30000);
-    setInterval(refreshHostVitals, 60000);
+    // Instant cached shell bootstrap + visibility-aware smart polling
+    const cachedBoot = PortalCommon.getCachedEndpoints();
+    if (cachedBoot) applyEndpoints(cachedBoot, false);
+    loadLiveEndpoints(true);
+
+    document.addEventListener("visibilitychange", () => {
+      const pill = document.getElementById("refresh-pill");
+      if (document.hidden) {
+        if (pill) pill.textContent = "Auto-refresh: Paused (tab hidden — saving battery & quota)";
+        return;
+      }
+      if (pill) pill.textContent = "Auto-refresh: Active (30s endpoints • 60s vitals)";
+      const now = Date.now();
+      if ((now - lastEndpointsFetchAt) >= 15000) loadLiveEndpoints(false);
+      else if ((now - lastVitalsFetchAt) >= 15000) refreshHostVitals(false);
+    });
+
+    setInterval(() => { if (!document.hidden) loadLiveEndpoints(false); }, 30000);
+    setInterval(() => { if (!document.hidden) refreshHostVitals(false); }, 60000);
   </script>
 </body>
 </html>

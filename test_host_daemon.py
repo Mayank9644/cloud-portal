@@ -85,8 +85,10 @@ class TestBasics(DaemonTestCase):
         req = urllib.request.Request(self.url("/api/host/vitals"), method="OPTIONS")
         with urllib.request.urlopen(req, timeout=5) as resp:
             origin = resp.headers.get("Access-Control-Allow-Origin")
+            cc = resp.headers.get("Cache-Control")
         self.assertEqual(origin, host_daemon.DEFAULT_CORS_ORIGIN)
         self.assertNotEqual(origin, "*")
+        self.assertEqual(cc, "no-store")
 
     def test_vitals_schema_and_sources(self):
         status, _, data = self.get("/api/host/vitals")
@@ -216,6 +218,7 @@ class TestAuth(DaemonTestCase):
             status, data = self.post_action({"action": "git_sync"}, headers={"X-Host-Token": "s3cret-test"})
         self.assertEqual(status, 200)
         self.assertEqual(data["status"], "ok")
+        self.assertIn("repos", data)
         self.assertTrue(any("pull" in str(c) for c in run_mock.call_args_list))
         self.assertTrue(data["verified"])
 
@@ -263,6 +266,15 @@ class TestAuth(DaemonTestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["verified"])
         sched_mock.assert_called_once()
+
+    def test_restart_watchdog_and_sync_actions(self):
+        os.environ["HOST_DAEMON_TOKEN"] = "s3cret-test"
+        with mock.patch.object(host_daemon, "_pkill", return_value=0) as pkill_mock:
+            s1, d1 = self.post_action({"action": "restart_watchdog"}, headers={"X-Host-Token": "s3cret-test"})
+            s2, d2 = self.post_action({"action": "restart_sync"}, headers={"X-Host-Token": "s3cret-test"})
+        self.assertEqual((s1, d1["verified"]), (200, True))
+        self.assertEqual((s2, d2["verified"]), (200, True))
+        self.assertEqual(pkill_mock.call_count, 2)
 
     def test_restart_reports_unverified_when_service_down(self):
         os.environ["HOST_DAEMON_TOKEN"] = "s3cret-test"

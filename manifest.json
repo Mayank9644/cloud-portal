@@ -8,6 +8,20 @@
   "orientation": "portrait-primary",
   "background_color": "#0b0f19",
   "theme_color": "#0b0f19",
+  "shortcuts": [
+    {
+      "name": "Launch AvatarOps",
+      "short_name": "AvatarOps",
+      "description": "Open AI AvatarOps Console",
+      "url": "./avatar-ops/"
+    },
+    {
+      "name": "Launch Nifty Analyzer",
+      "short_name": "Nifty 50",
+      "description": "Open Nifty 50 Institutional Terminal",
+      "url": "./nifty-analyzer/"
+    }
+  ],
   "icons": [
     {
       "src": "./assets/icon.svg",

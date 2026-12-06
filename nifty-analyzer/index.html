@@ -154,6 +154,7 @@
     
     <div class="btn-row" id="actionButtons" style="display:none;">
       <a id="btnBypass" href="#" class="btn primary">Launch Tunnel Directly →</a>
+      <button id="btnRetry" type="button" class="btn secondary">↻ Retry Now</button>
       <a href="../" class="btn secondary">Back to Cloud Host Control</a>
     </div>
 
@@ -164,52 +165,10 @@
 
   <script src="../assets/portal-common.js"></script>
   <script>
-    // Redirect ONLY after a successful health probe (audit H-6). If the
-    // probe fails we keep retrying with backoff — we never redirect to a
-    // dead URL. no-cors/opaque answers count as "unknown", not healthy.
-    const SERVICE_KEY = "nifty_analyzer_url";
-    const HEALTH_SUFFIX = "/health";
-    let attempts = 0;
-
-    function setStatus(text) {
-      const el = document.getElementById("statusMsg");
-      if (el) el.textContent = text;
-    }
-
-    async function resolveAndConnect() {
-      attempts += 1;
-      const data = await PortalCommon.resolveEndpoints("../endpoints.json");
-      if (!data || !data[SERVICE_KEY]) {
-        setStatus("No validated endpoint yet — retrying… (attempt " + attempts + ")");
-        return scheduleRetry();
-      }
-      const targetUrl = data[SERVICE_KEY]; // already allowlist-validated
-      const isFresh = !PortalCommon.isStale(data);
-      if (!isFresh) {
-        setStatus("⚠ Endpoints are STALE (updated " + (data.updated_at || "unknown") + "). Probing before connecting…");
-      }
-      const row = document.getElementById("actionButtons");
-      const bypass = document.getElementById("btnBypass");
-      if (row && bypass) {
-        bypass.href = targetUrl;
-        row.style.display = "flex";
-      }
-      const health = await PortalCommon.checkTunnelHealth(targetUrl + HEALTH_SUFFIX);
-      if (health === "online" || (health === "unknown" && isFresh)) {
-        setStatus("Tunnel healthy — connecting…");
-        window.location.replace(targetUrl);
-        return;
-      }
-      setStatus("Tunnel is " + health + " — retrying… (attempt " + attempts + ")");
-      scheduleRetry();
-    }
-
-    function scheduleRetry() {
-      const delay = Math.min(30000, 2500 * Math.pow(2, Math.min(attempts, 4)));
-      setTimeout(resolveAndConnect, delay);
-    }
-
-    resolveAndConnect();
+    PortalCommon.bootRedirector({
+      serviceKey: "nifty_analyzer_url",
+      healthSuffix: "/health"
+    });
   </script>
 </body>
 </html>

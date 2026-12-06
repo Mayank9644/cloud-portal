@@ -59,4 +59,33 @@ ok("base64 utf-8 decode round-trip", () => {
   assert.strictEqual(PortalCommon.decodeBase64Utf8(b64), original);
 });
 
-console.log("\n" + passed + " portal-common tests passed");
+// Freshness selection across parallel candidates
+ok("pickFreshestEndpoint chooses newest valid timestamp", () => {
+  const older = {
+    avatar_ops_url: "https://old-av.trycloudflare.com",
+    updated_at: "2026-12-06 20:00:00 IST",
+  };
+  const newer = {
+    avatar_ops_url: "https://new-av.trycloudflare.com",
+    updated_at: "2026-12-06 21:00:00 IST",
+  };
+  const malicious = {
+    avatar_ops_url: "https://evil.example.com",
+    updated_at: "2026-12-06 22:00:00 IST",
+  };
+  const picked = PortalCommon.pickFreshestEndpoint([older, malicious, newer]);
+  assert.strictEqual(picked.avatar_ops_url, "https://new-av.trycloudflare.com");
+});
+
+ok("getCachedEndpoints returns null safely without localStorage", () => {
+  assert.strictEqual(PortalCommon.getCachedEndpoints(), null);
+});
+
+(async () => {
+  const badProbe = await PortalCommon.probeEndpoint("https://evil.example.com/");
+  assert.strictEqual(badProbe.status, "offline");
+  assert.strictEqual(badProbe.latencyMs, null);
+  passed += 1;
+  console.log("ok - probeEndpoint rejects disallowed url offline");
+  console.log("\n" + passed + " portal-common tests passed");
+})();
