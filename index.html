@@ -259,6 +259,8 @@
       </div>
     </div>
 
+    <div id="health-alert" style="display:none;margin-bottom:18px;padding:12px 16px;border-radius:12px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);color:#fcd34d;font-size:13px;font-weight:500;"></div>
+
     <!-- Phone Battery Saver & Remote Control Panel -->
     <div class="sync-panel">
       <div class="sync-top">
@@ -288,6 +290,9 @@
         </button>
         <button class="btn outline" onclick="manualFullRefresh()">
           ↻ Refresh All
+        </button>
+        <button class="btn outline" onclick="copyAllUrls(this)" title="Copy all active tunnel URLs">
+          🔗 Copy URLs
         </button>
         <button class="btn outline" onclick="promptHostToken()" title="Set or update X-Host-Token">
           🔑 Token
@@ -588,6 +593,7 @@
         if (updEl && data.status === "online") {
           updEl.textContent = "Live phone host verified • " + new Date().toLocaleTimeString();
         }
+        updateHealthAlert(data);
       } catch (e) {
         if (e && e.name === "AbortError") return;
         setVital("vital-daemon", "🟡 Daemon unreachable");
@@ -642,18 +648,64 @@
       if (hostEl && data.host) hostEl.textContent = data.host;
       const updEl = document.getElementById("updated-at");
       if (updEl) {
+        const srcTag = data._source ? " via " + data._source : "";
         updEl.textContent = PortalCommon.isStale(data)
-          ? "⚠️ STALE endpoints (updated_at: " + (data.updated_at || "unknown") + ") — tunnels may be down"
-          : "Live endpoints • updated " + (data.updated_at || "");
+          ? "⚠️ STALE endpoints (updated_at: " + (data.updated_at || "unknown") + srcTag + ") — tunnels may be down"
+          : "Live endpoints • updated " + (data.updated_at || "") + srcTag;
       }
       if (data.vitals && typeof data.vitals === "object") {
         hasCachedVitals = true;
         renderVitalsPayload(data.vitals, true);
+        updateHealthAlert(data.vitals);
       }
       renderServiceUrl("url-avatar", "btn-avatar", "status-avatar", avatarBaseUrl, "/health", "🔗 ", forceProbe);
       renderServiceUrl("url-nifty", "btn-nifty", "status-nifty", niftyBaseUrl, "/api/market/status", "🔗 ", forceProbe);
       renderServiceUrl("url-daemon", null, "status-daemon", daemonBaseUrl, "/health", "🛡️ Daemon: ", forceProbe);
       refreshHostVitals(Boolean(forceProbe));
+    }
+
+    async function copyAllUrls(btnEl) {
+      if (!navigator.clipboard) return;
+      const lines = [
+        "AvatarOps: " + (avatarBaseUrl || "unavailable"),
+        "Nifty Analyzer: " + (niftyBaseUrl || "unavailable"),
+        "Host Daemon: " + (daemonBaseUrl || "unavailable"),
+      ].join("\n");
+      try {
+        await navigator.clipboard.writeText(lines);
+        if (btnEl) {
+          const orig = btnEl.textContent;
+          btnEl.textContent = "✓ Copied All";
+          setTimeout(() => { btnEl.textContent = orig; }, 1400);
+        }
+      } catch (e) {}
+    }
+
+    function updateHealthAlert(v) {
+      const el = document.getElementById("health-alert");
+      if (!el || !v || typeof v !== "object") return;
+      const warnings = [];
+      const b = v.battery || {};
+      if (typeof b.capacity_pct === "number" && b.capacity_pct <= 20 && b.is_ac_power === false) {
+        warnings.push("Low battery (" + b.capacity_pct + "%, unplugged)");
+      }
+      if (typeof b.temperature_c === "number" && b.temperature_c >= 42) {
+        warnings.push("High battery temp (" + b.temperature_c + "°C)");
+      }
+      const srv = v.services || {};
+      if (srv.watchdog && srv.watchdog.alive === false) {
+        warnings.push("Watchdog heartbeat stale");
+      }
+      if (srv.tunnels && typeof srv.tunnels === "object") {
+        const up = [srv.tunnels.avatar, srv.tunnels.nifty, srv.tunnels.daemon].filter(Boolean).length;
+        if (up < 3) warnings.push("Active tunnels degraded (" + up + "/3)");
+      }
+      if (warnings.length) {
+        el.textContent = "⚠️ Host Attention: " + warnings.join(" • ");
+        el.style.display = "block";
+      } else {
+        el.style.display = "none";
+      }
     }
 
     async function loadLiveEndpoints(force) {
@@ -863,7 +915,7 @@
       const tag = (e.target && e.target.tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
-        closeLogsModal();
+        if (document.getElementById("logs-modal").style.display === "flex") closeLogsModal();
       } else if (e.key === "r" || e.key === "R") {
         manualFullRefresh();
       } else if (e.key === "l" || e.key === "L") {

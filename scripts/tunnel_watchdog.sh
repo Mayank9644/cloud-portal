@@ -16,6 +16,9 @@ export PATH=/data/data/com.termux/files/usr/bin:${PATH:-}
 HOME_DIR="${HOME:-/data/data/com.termux/files/home}"
 LOG_DIR="${LOG_DIR:-$HOME_DIR/apps/logs}"
 PORTAL_DIR="${PORTAL_DIR:-$HOME_DIR/apps/cloud-portal}"
+ENDPOINTS_BRANCH="${ENDPOINTS_BRANCH:-endpoints}"
+ENDPOINTS_REPO_DIR="${ENDPOINTS_REPO_DIR:-$HOME_DIR/apps/.endpoints_repo}"
+LIVE_ENDPOINTS_FILE="${LIVE_ENDPOINTS_FILE:-$LOG_DIR/live_endpoints.json}"
 TUNNEL_MODE="${TUNNEL_MODE:-quick}"
 SUSTAIN_SECONDS="${SUSTAIN_SECONDS:-120}"
 UNAUTH_SUSTAIN_SECONDS="${UNAUTH_SUSTAIN_SECONDS:-30}"
@@ -175,11 +178,15 @@ log_tail_since_start() {
 
 publish_endpoints() {
     # $1 = avatar url, $2 = nifty url, $3 = daemon url (optional). Returns 0 only on a VERIFIED push.
+    # Publishes to a single-commit orphan `endpoints` branch by default so `main` stays clean
+    # (zero commit bloat, zero unnecessary GitHub Pages rebuilds). Set ENDPOINTS_BRANCH=main to revert.
     local cur_avatar="$1" cur_nifty="$2" cur_daemon="${3:-}"
-    local ts host_daemon_line="" tmp_json
+    local ts host_daemon_line="" tmp_json target_ep_file="$LIVE_ENDPOINTS_FILE"
     ts=$(date '+%Y-%m-%d %H:%M:%S %Z')
     if [ -n "$cur_daemon" ]; then
         host_daemon_line="\"host_daemon_url\": \"$cur_daemon\""
+    elif grep -q '"host_daemon_url"' "$target_ep_file" 2>/dev/null; then
+        host_daemon_line=$(grep -oE '"host_daemon_url": *"[^"]+"' "$target_ep_file" | head -1)
     elif grep -q '"host_daemon_url"' "$PORTAL_DIR/endpoints.json" 2>/dev/null; then
         host_daemon_line=$(grep -oE '"host_daemon_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" | head -1)
     fi
@@ -189,18 +196,7 @@ publish_endpoints() {
         vitals_json=$(python3 -c "import sys; sys.path.insert(0, '$PORTAL_DIR'); import host_daemon, json; print(json.dumps(host_daemon.get_vitals()))" 2>/dev/null || echo "{}")
     fi
 
-    if ! acquire_portal_lock; then
-        log_msg "[Watcher-AutoSync] Busy lock on $PORTAL_DIR; skipping publish this cycle."
-        return 1
-    fi
-
-    cd "$PORTAL_DIR" || { log_msg "[Watcher-AutoSync] ERROR: cannot cd to $PORTAL_DIR"; release_portal_lock; return 1; }
-    if ! git pull --ff-only origin main --quiet; then
-        log_msg "[Watcher-AutoSync] ERROR: git pull --ff-only failed; skipping publish this cycle."
-        release_portal_lock
-        return 1
-    fi
-    tmp_json="$PORTAL_DIR/endpoints.json.tmp.$$"
+    tmp_json="$LOG_DIR/endpoints.json.tmp.$$"
     {
         echo "{"
         echo "  \"avatar_ops_url\": \"$cur_avatar\","
@@ -212,39 +208,95 @@ publish_endpoints() {
         echo "  \"host\": \"Samsung Galaxy Z Fold3 5G (SM-F926N) - 24/7 Cloud Host\","
         echo "  \"updated_at\": \"$ts\""
         echo "}"
-    } > "$tmp_json" && mv -f "$tmp_json" "$PORTAL_DIR/endpoints.json"
+    } > "$tmp_json" && mv -f "$tmp_json" "$target_ep_file"
 
     # ntfy is an OPTIONAL hint channel only, and only when a (private) topic
     # is configured via local.env / NTFY_TOPIC. GitHub is the source of truth.
     if [ -n "$REALTIME_URL" ]; then
-        curl -s -m 5 -X POST -d @"$PORTAL_DIR/endpoints.json" "$REALTIME_URL" >/dev/null 2>&1 || log_msg "[Watcher-AutoSync] WARN: ntfy broadcast failed (non-fatal)."
+        curl -s -m 5 -X POST -d @"$target_ep_file" "$REALTIME_URL" >/dev/null 2>&1 || log_msg "[Watcher-AutoSync] WARN: ntfy broadcast failed (non-fatal)."
     elif [ "${NTFY_WARNED:-0}" -eq 0 ]; then
         NTFY_WARNED=1
         log_msg "[Watcher-AutoSync] No NTFY_TOPIC configured; skipping ntfy broadcast."
     fi
 
-    git config user.name 'Android Cloud Host'
-    git config user.email 'mayank9644@users.noreply.github.com'
-    git add endpoints.json || { log_msg "[Watcher-AutoSync] ERROR: git add failed"; release_portal_lock; return 1; }
-    if ! git commit -m "chore(live): auto-update cloudflare tunnel endpoints [skip ci]" --quiet; then
-        log_msg "[Watcher-AutoSync] ERROR: git commit failed"
+    if [ "$ENDPOINTS_BRANCH" = "main" ]; then
+        if ! acquire_portal_lock; then
+            log_msg "[Watcher-AutoSync] Busy lock on $PORTAL_DIR; skipping publish this cycle."
+            return 1
+        fi
+        cd "$PORTAL_DIR" || { log_msg "[Watcher-AutoSync] ERROR: cannot cd to $PORTAL_DIR"; release_portal_lock; return 1; }
+        if ! git pull --ff-only origin main --quiet; then
+            log_msg "[Watcher-AutoSync] ERROR: git pull --ff-only failed; skipping publish this cycle."
+            release_portal_lock
+            return 1
+        fi
+        cp -f "$target_ep_file" "$PORTAL_DIR/endpoints.json"
+        git config user.name 'Android Cloud Host'
+        git config user.email 'mayank9644@users.noreply.github.com'
+        git add endpoints.json || { log_msg "[Watcher-AutoSync] ERROR: git add failed"; release_portal_lock; return 1; }
+        if ! git commit -m "chore(live): auto-update cloudflare tunnel endpoints [skip ci]" --quiet; then
+            log_msg "[Watcher-AutoSync] ERROR: git commit failed"
+            release_portal_lock
+            return 1
+        fi
+        if git push origin main --quiet; then
+            log_msg "[Watcher-AutoSync] Pushed endpoints to GitHub (verified push)."
+            release_portal_lock
+            return 0
+        fi
+        log_msg "[Watcher-AutoSync] ERROR: git push failed; retrying once after ff-pull."
+        git pull --ff-only origin main --quiet || true
+        if git push origin main --quiet; then
+            log_msg "[Watcher-AutoSync] Pushed endpoints to GitHub on retry (verified push)."
+            release_portal_lock
+            return 0
+        fi
+        log_msg "[Watcher-AutoSync] ERROR: git push failed after retry. Endpoints NOT published."
         release_portal_lock
         return 1
     fi
-    if git push origin main --quiet; then
-        log_msg "[Watcher-AutoSync] Pushed endpoints to GitHub (verified push)."
-        release_portal_lock
-        return 0
+
+    # Isolated orphan single-commit repo keeps main history 100% clean.
+    local origin_url
+    origin_url=$(git -C "$PORTAL_DIR" remote get-url origin 2>/dev/null || true)
+    if [ -z "$origin_url" ]; then
+        log_msg "[Watcher-AutoSync] ERROR: origin remote missing in $PORTAL_DIR"
+        return 1
     fi
-    log_msg "[Watcher-AutoSync] ERROR: git push failed; retrying once after ff-pull."
-    git pull --ff-only origin main --quiet || true
-    if git push origin main --quiet; then
-        log_msg "[Watcher-AutoSync] Pushed endpoints to GitHub on retry (verified push)."
-        release_portal_lock
-        return 0
+    if ! acquire_portal_lock; then
+        log_msg "[Watcher-AutoSync] Busy lock on publish repo; skipping cycle."
+        return 1
     fi
-    log_msg "[Watcher-AutoSync] ERROR: git push failed after retry. Endpoints NOT published."
+    mkdir -p "$ENDPOINTS_REPO_DIR"
+    if [ ! -d "$ENDPOINTS_REPO_DIR/.git" ]; then
+        git init -q "$ENDPOINTS_REPO_DIR"
+    fi
+    (
+        cd "$ENDPOINTS_REPO_DIR" || exit 1
+        if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$origin_url"
+        else
+            git remote add origin "$origin_url"
+        fi
+        git config user.name 'Android Cloud Host'
+        git config user.email 'mayank9644@users.noreply.github.com'
+        git branch -D "${ENDPOINTS_BRANCH}_tmp" >/dev/null 2>&1 || true
+        git checkout --orphan "${ENDPOINTS_BRANCH}_tmp" --quiet
+        git rm -rf --quiet --ignore-unmatch . >/dev/null 2>&1 || true
+        cp -f "$target_ep_file" endpoints.json
+        git add endpoints.json
+        git commit -m "chore(live): auto-update cloudflare tunnel endpoints [skip ci]" --quiet
+        git branch -M "${ENDPOINTS_BRANCH}_tmp" "$ENDPOINTS_BRANCH"
+        git push --force origin "$ENDPOINTS_BRANCH" --quiet
+        git gc --prune=now --quiet 2>/dev/null || true
+    )
+    local push_rc=$?
     release_portal_lock
+    if [ "$push_rc" -eq 0 ]; then
+        log_msg "[Watcher-AutoSync] Pushed endpoints to origin/$ENDPOINTS_BRANCH (1-commit orphan)."
+        return 0
+    fi
+    log_msg "[Watcher-AutoSync] ERROR: git push to origin/$ENDPOINTS_BRANCH failed (rc=$push_rc)."
     return 1
 }
 
@@ -304,9 +356,11 @@ main_loop() {
         fi
 
         if [ "$TUNNEL_MODE" != "named" ]; then
-            PUB_AVATAR=$(grep -oE '"avatar_ops_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" 2>/dev/null | cut -d'"' -f4)
-            PUB_NIFTY=$(grep -oE '"nifty_analyzer_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" 2>/dev/null | cut -d'"' -f4)
-            PUB_DAEMON=$(grep -oE '"host_daemon_url": *"[^"]+"' "$PORTAL_DIR/endpoints.json" 2>/dev/null | cut -d'"' -f4)
+            PUB_SRC="$LIVE_ENDPOINTS_FILE"
+            [ -f "$PUB_SRC" ] || PUB_SRC="$PORTAL_DIR/endpoints.json"
+            PUB_AVATAR=$(grep -oE '"avatar_ops_url": *"[^"]+"' "$PUB_SRC" 2>/dev/null | cut -d'"' -f4)
+            PUB_NIFTY=$(grep -oE '"nifty_analyzer_url": *"[^"]+"' "$PUB_SRC" 2>/dev/null | cut -d'"' -f4)
+            PUB_DAEMON=$(grep -oE '"host_daemon_url": *"[^"]+"' "$PUB_SRC" 2>/dev/null | cut -d'"' -f4)
             CUR_AVATAR=$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/tunnel-avatar.log" 2>/dev/null | tail -n 1)
             CUR_NIFTY=$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/tunnel-nifty.log" 2>/dev/null | tail -n 1)
             CUR_DAEMON=$(grep -oE "https://[a-zA-Z0-9-]+\.trycloudflare\.com" "$LOG_DIR/tunnel-daemon.log" 2>/dev/null | tail -n 1)
@@ -315,6 +369,7 @@ main_loop() {
             TARGET_NIFTY="${CUR_NIFTY:-$PUB_NIFTY}"
             TARGET_DAEMON="${CUR_DAEMON:-$PUB_DAEMON}"
             url_changed=0
+            if [ ! -f "$LIVE_ENDPOINTS_FILE" ]; then url_changed=1; fi
             if [ -n "$CUR_AVATAR" ] && [ "$CUR_AVATAR" != "$PUB_AVATAR" ]; then url_changed=1; fi
             if [ -n "$CUR_NIFTY" ] && [ "$CUR_NIFTY" != "$PUB_NIFTY" ]; then url_changed=1; fi
             if [ -n "$CUR_DAEMON" ] && [ "$CUR_DAEMON" != "$PUB_DAEMON" ]; then url_changed=1; fi

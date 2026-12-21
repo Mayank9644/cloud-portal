@@ -597,18 +597,23 @@ def do_git_sync():
 
 
 def get_live_endpoints():
-    """Return freshest live tunnel endpoints from tunnel logs + endpoints.json."""
+    """Return freshest live tunnel endpoints from tunnel logs + live/portal endpoints JSON."""
     portal_dir = os.environ.get("PORTAL_REPO_DIR", os.path.join(_apps_root(), "cloud-portal"))
-    ep_path = os.path.join(portal_dir, "endpoints.json")
+    candidates = [
+        os.environ.get("LIVE_ENDPOINTS_FILE", os.path.join(LOG_DIR, "live_endpoints.json")),
+        os.path.join(portal_dir, "endpoints.json"),
+    ]
     data = {}
-    if os.path.isfile(ep_path):
-        try:
-            with open(ep_path, "r", encoding="utf-8", errors="ignore") as f:
-                parsed = json.load(f)
-            if isinstance(parsed, dict):
-                data = parsed
-        except Exception:
-            data = {}
+    for ep_path in candidates:
+        if ep_path and os.path.isfile(ep_path):
+            try:
+                with open(ep_path, "r", encoding="utf-8", errors="ignore") as f:
+                    parsed = json.load(f)
+                if isinstance(parsed, dict) and (parsed.get("avatar_ops_url") or parsed.get("nifty_analyzer_url")):
+                    data = parsed
+                    break
+            except Exception:
+                continue
     url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
     out = {
         "avatar_ops_url": data.get("avatar_ops_url", ""),

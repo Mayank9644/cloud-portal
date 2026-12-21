@@ -389,6 +389,23 @@ class TestUpgradesAndKeepAlive(DaemonTestCase):
             handler.log_error("Request timed out: %r", TimeoutError("timed out"))
             self.assertTrue(base_err.called)
 
+    def test_live_endpoints_reads_live_endpoints_file_fallback(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            live_file = os.path.join(td, "live_endpoints.json")
+            with open(live_file, "w", encoding="utf-8") as f:
+                json.dump({
+                    "avatar_ops_url": "https://ep-branch-av.trycloudflare.com",
+                    "nifty_analyzer_url": "https://ep-branch-nf.trycloudflare.com",
+                    "host_daemon_url": "https://ep-branch-dm.trycloudflare.com",
+                }, f)
+            with mock.patch.object(host_daemon, "LOG_DIR", td), \
+                 mock.patch.dict(os.environ, {"PORTAL_REPO_DIR": td, "LIVE_ENDPOINTS_FILE": live_file}):
+                status, _, data = self.get("/api/host/endpoints")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["avatar_ops_url"], "https://ep-branch-av.trycloudflare.com")
+        self.assertEqual(data["nifty_analyzer_url"], "https://ep-branch-nf.trycloudflare.com")
+
 
 if __name__ == "__main__":
     unittest.main()

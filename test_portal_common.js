@@ -81,11 +81,41 @@ ok("getCachedEndpoints returns null safely without localStorage", () => {
   assert.strictEqual(PortalCommon.getCachedEndpoints(), null);
 });
 
+ok("uses endpoints orphan branch URLs with ref=endpoints", () => {
+  assert.strictEqual(PortalCommon.GITHUB_ENDPOINTS_CONTENTS_URL.includes("ref=endpoints"), true);
+  assert.strictEqual(PortalCommon.RAW_ENDPOINTS_URL.includes("/endpoints/endpoints.json"), true);
+});
+
 (async () => {
   const badProbe = await PortalCommon.probeEndpoint("https://evil.example.com/");
   assert.strictEqual(badProbe.status, "offline");
   assert.strictEqual(badProbe.latencyMs, null);
   passed += 1;
   console.log("ok - probeEndpoint rejects disallowed url offline");
+
+  const origFetch = global.fetch;
+  try {
+    global.fetch = async () => ({ ok: false, status: 403, type: "basic" });
+    const p403 = await PortalCommon.probeEndpoint("https://abc-def.trycloudflare.com/health");
+    assert.strictEqual(p403.status, "offline");
+    passed += 1;
+    console.log("ok - probeEndpoint treats 403 as offline");
+
+    global.fetch = async () => ({ ok: false, status: 401, type: "basic" });
+    const p401 = await PortalCommon.probeEndpoint("https://abc-def.trycloudflare.com/health");
+    assert.strictEqual(p401.status, "online");
+    passed += 1;
+    console.log("ok - probeEndpoint treats 401 as online (auth-gated)");
+
+    global.fetch = async () => ({ ok: true, status: 200, type: "basic" });
+    const p200 = await PortalCommon.probeEndpoint("https://abc-def.trycloudflare.com/health");
+    assert.strictEqual(p200.status, "online");
+    assert.strictEqual(typeof p200.latencyMs, "number");
+    passed += 1;
+    console.log("ok - probeEndpoint treats 200 as online with latency");
+  } finally {
+    global.fetch = origFetch;
+  }
+
   console.log("\n" + passed + " portal-common tests passed");
 })();

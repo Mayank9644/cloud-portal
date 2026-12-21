@@ -22,9 +22,13 @@
   var ENDPOINTS_CACHE_KEY = "cloudhost_endpoints_cache_v1";
   var CONFIGURED_DOMAIN = (global.PORTAL_CONFIGURED_DOMAIN || "").toLowerCase();
 
-  var GITHUB_CONTENTS_URL =
+  var GITHUB_ENDPOINTS_CONTENTS_URL =
+    "https://api.github.com/repos/Mayank9644/cloud-portal/contents/endpoints.json?ref=endpoints";
+  var GITHUB_MAIN_CONTENTS_URL =
     "https://api.github.com/repos/Mayank9644/cloud-portal/contents/endpoints.json";
-  var RAW_URL =
+  var RAW_ENDPOINTS_URL =
+    "https://raw.githubusercontent.com/Mayank9644/cloud-portal/endpoints/endpoints.json";
+  var RAW_MAIN_URL =
     "https://raw.githubusercontent.com/Mayank9644/cloud-portal/main/endpoints.json";
 
   // Back off GitHub REST API when unauthenticated quota (60/hr) is depleted.
@@ -67,6 +71,7 @@
     if (typeof data.host === "string") out.host = data.host;
     if (typeof data.updated_at === "string") out.updated_at = data.updated_at;
     if (data.vitals && typeof data.vitals === "object") out.vitals = data.vitals;
+    if (typeof data._source === "string") out._source = data._source;
     if (!out.avatar_ops_url && !out.nifty_analyzer_url) return null;
     return out;
   }
@@ -135,9 +140,9 @@
     }
   }
 
-  async function fetchGithubContentsEndpoint() {
+  async function fetchGithubContentsEndpoint(url, label) {
     if (Date.now() < githubApiBlockedUntil) return null;
-    var res = await fetchWithTimeout(GITHUB_CONTENTS_URL, {}, 4500);
+    var res = await fetchWithTimeout(url || GITHUB_ENDPOINTS_CONTENTS_URL, {}, 4500);
     if (res.status === 403 || res.status === 429) {
       var resetHeader = Number(res.headers && res.headers.get && res.headers.get("X-RateLimit-Reset"));
       githubApiBlockedUntil = (resetHeader && !isNaN(resetHeader))
@@ -152,31 +157,37 @@
     }
     var g = await res.json();
     if (!g || !g.content) return null;
-    return validateEndpointData(JSON.parse(decodeBase64Utf8(g.content)));
+    var parsed = validateEndpointData(JSON.parse(decodeBase64Utf8(g.content)));
+    if (parsed && label) parsed._source = label;
+    return parsed;
   }
 
-  async function fetchJsonCandidate(url, timeoutMs) {
+  async function fetchJsonCandidate(url, timeoutMs, label) {
     var res = await fetchWithTimeout(url, {}, timeoutMs || 4500);
     if (!res.ok) return null;
-    return validateEndpointData(await res.json());
+    var parsed = validateEndpointData(await res.json());
+    if (parsed && label) parsed._source = label;
+    return parsed;
   }
 
-  /* Parallel resolution: race local JSON, raw.githubusercontent (15s cache bucket),
-   * and GitHub Contents API (rate-limit protected) concurrently, selecting the
-   * freshest valid timestamp to cut worst-case latency from ~16s to ~150-500ms. */
+  /* Parallel resolution: race local JSON, orphan endpoints branch (Contents API + raw CDN),
+   * main fallback, and cached host daemon concurrently, selecting the freshest timestamp. */
   async function resolveEndpoints(localPath) {
     var bucket = Math.floor(Date.now() / 5000);
     var localTarget = (localPath || "./endpoints.json") + "?t=" + bucket;
-    var rawTarget = RAW_URL + "?t=" + bucket;
+    var rawEpTarget = RAW_ENDPOINTS_URL + "?t=" + bucket;
+    var rawMainTarget = RAW_MAIN_URL + "?t=" + bucket;
 
     var tasks = [
-      fetchJsonCandidate(localTarget, 3500),
-      fetchJsonCandidate(rawTarget, 4500),
-      fetchGithubContentsEndpoint(),
+      fetchJsonCandidate(localTarget, 3500, "pages-local"),
+      fetchJsonCandidate(rawEpTarget, 4500, "raw-endpoints"),
+      fetchGithubContentsEndpoint(GITHUB_ENDPOINTS_CONTENTS_URL, "github-api-endpoints"),
+      fetchJsonCandidate(rawMainTarget, 4500, "raw-main"),
+      fetchGithubContentsEndpoint(GITHUB_MAIN_CONTENTS_URL, "github-api-main"),
     ];
     var cached = getCachedEndpoints();
     if (cached && isAllowedUrl(cached.host_daemon_url)) {
-      tasks.push(fetchJsonCandidate(cached.host_daemon_url + "/api/host/endpoints", 3500));
+      tasks.push(fetchJsonCandidate(cached.host_daemon_url + "/api/host/endpoints", 3500, "phone-daemon"));
     }
 
     var results = await Promise.allSettled(tasks);
@@ -316,6 +327,8 @@
 
   var api = {
     STALE_MS: STALE_MS,
+    GITHUB_ENDPOINTS_CONTENTS_URL: GITHUB_ENDPOINTS_CONTENTS_URL,
+    RAW_ENDPOINTS_URL: RAW_ENDPOINTS_URL,
     decodeBase64Utf8: decodeBase64Utf8,
     isAllowedUrl: isAllowedUrl,
     validateEndpointData: validateEndpointData,

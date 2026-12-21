@@ -11,6 +11,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Load live endpoints branch if present
+        run: |
+          git fetch origin endpoints --depth=1 2>/dev/null && git show FETCH_HEAD:endpoints.json > endpoints.json || true
       - name: Probe live URLs from endpoints.json
         id: probe
         run: |

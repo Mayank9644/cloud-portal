@@ -128,6 +128,59 @@ class TestWatchdogProbe(unittest.TestCase):
             self.assertIn("Registered tunnel connection", res.stdout)
             self.assertNotIn("connection with edge closed", res.stdout)
 
+    def test_publish_endpoints_uses_single_commit_orphan_branch(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            bare_remote = os.path.join(td, "remote.git")
+            portal_dir = os.path.join(td, "portal")
+            ep_repo = os.path.join(td, "ep_repo")
+            log_dir = os.path.join(td, "logs")
+            os.makedirs(log_dir)
+
+            subprocess.run(["git", "init", "--bare", "-q", bare_remote], check=True)
+            subprocess.run(["git", "clone", "-q", bare_remote, portal_dir], check=True)
+            subprocess.run(["git", "-C", portal_dir, "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", portal_dir, "config", "user.email", "t@example.com"], check=True)
+            with open(os.path.join(portal_dir, "endpoints.json"), "w") as f:
+                f.write('{"avatar_ops_url":"https://init.trycloudflare.com"}\n')
+            subprocess.run(["git", "-C", portal_dir, "add", "endpoints.json"], check=True)
+            subprocess.run(["git", "-C", portal_dir, "commit", "-m", "init", "-q"], check=True)
+            subprocess.run(["git", "-C", portal_dir, "branch", "-M", "main"], check=True)
+            subprocess.run(["git", "-C", portal_dir, "push", "-q", "origin", "main"], check=True)
+            main_sha_before = subprocess.check_output(["git", "-C", portal_dir, "rev-parse", "HEAD"], text=True).strip()
+
+            env = dict(
+                os.environ,
+                WATCHDOG_SOURCE_ONLY="1",
+                PORTAL_DIR=portal_dir,
+                LOG_DIR=log_dir,
+                ENDPOINTS_REPO_DIR=ep_repo,
+                ENDPOINTS_BRANCH="endpoints",
+            )
+            script = (
+                f'source "{WATCHDOG}" >/dev/null 2>&1; '
+                f'publish_endpoints "https://av1.trycloudflare.com" "https://nf1.trycloudflare.com" "https://dm1.trycloudflare.com" && '
+                f'publish_endpoints "https://av2.trycloudflare.com" "https://nf2.trycloudflare.com" "https://dm2.trycloudflare.com"'
+            )
+            res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            # main stays completely untouched; endpoints branch holds exactly 1 commit with latest URLs.
+            main_sha_after = subprocess.check_output(["git", "-C", portal_dir, "rev-parse", "HEAD"], text=True).strip()
+            self.assertEqual(main_sha_before, main_sha_after)
+            status_out = subprocess.check_output(["git", "-C", portal_dir, "status", "--porcelain"], text=True).strip()
+            self.assertEqual(status_out, "")
+
+            ep_count = subprocess.check_output(
+                ["git", "--git-dir", bare_remote, "rev-list", "--count", "endpoints"], text=True
+            ).strip()
+            self.assertEqual(ep_count, "1")
+            ep_blob = subprocess.check_output(
+                ["git", "--git-dir", bare_remote, "show", "endpoints:endpoints.json"], text=True
+            )
+            self.assertIn("https://av2.trycloudflare.com", ep_blob)
+            self.assertIn("https://dm2.trycloudflare.com", ep_blob)
+
 
 if __name__ == "__main__":
     unittest.main()
