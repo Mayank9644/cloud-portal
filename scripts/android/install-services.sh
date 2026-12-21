@@ -37,6 +37,7 @@ make_service() {
         echo "export HOME=\"$HOME_DIR\""
         echo "export TMPDIR=\"$PREFIX_DIR/tmp\""
         echo 'export TZ="${TZ:-Asia/Kolkata}"'
+        echo 'export PYTHONUNBUFFERED=1'
         echo "for envf in \"$HOME_DIR/apps/local.env\" \"$APP_DIR/scripts/local.env\"; do"
         echo '    [ -f "$envf" ] && { set -a; . "$envf"; set +a; }'
         echo 'done'
@@ -104,7 +105,7 @@ else
     make_service tunnel-avatar "bash $APP_DIR/scripts/run_tunnel_avatar.sh"
     make_service tunnel-nifty "bash $APP_DIR/scripts/run_tunnel_nifty.sh"
     make_service tunnel-daemon "bash $APP_DIR/scripts/run_tunnel_daemon.sh"
-    sv-disable tunnel-named 2>/dev/null || true
+    [ -e "$SERVICE_ROOT/tunnel-named" ] && sv-disable tunnel-named 2>/dev/null || true
 fi
 
 for svc in cloudhost-daemon cloudhost-watchdog cloudhost-sync avatar-ops nifty-analyzer; do

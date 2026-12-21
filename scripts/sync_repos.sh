@@ -44,6 +44,16 @@ release_portal_lock() {
     rmdir "$PORTAL_LOCK_DIR" 2>/dev/null || true
 }
 
+restart_unit() {
+    local unit="$1" pattern="$2"
+    local svdir="${SVDIR:-/data/data/com.termux/files/usr/var/service}"
+    if command -v sv >/dev/null 2>&1 && [ -d "$svdir/$unit/supervise" ]; then
+        sv restart "$unit" >/dev/null 2>&1 || true
+    else
+        pkill -f "$pattern" 2>/dev/null || true
+    fi
+}
+
 pip_sync_requirements() {
     local name="$1" dir="$2"
     if [ ! -f "$dir/requirements.txt" ] || [ ! -x "$dir/.venv_linux/bin/pip" ]; then
@@ -148,6 +158,7 @@ PYMERGE
 
     after=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "unknown")
     log_sync "Updated $name: $before -> $after"
+    git -C "$dir" gc --auto --quiet 2>/dev/null || true
 
     local changed_files needs_restart=0
     changed_files=$(git -C "$dir" diff --name-only "$local_sha" HEAD 2>/dev/null || true)
@@ -158,10 +169,10 @@ PYMERGE
         fi
         if echo "$changed_files" | grep -qE "^(host_daemon\.py|scripts/)"; then
             needs_restart=1
-            nohup bash -c "sleep 2; pkill -f 'host_daemon\.py$'" </dev/null >/dev/null 2>&1 &
+            nohup bash -c "sleep 2; if command -v sv >/dev/null 2>&1 && [ -d \"\${SVDIR:-/data/data/com.termux/files/usr/var/service}/cloudhost-daemon/supervise\" ]; then sv restart cloudhost-daemon >/dev/null 2>&1; else pkill -f 'host_daemon\.py$'; fi" </dev/null >/dev/null 2>&1 &
         fi
         if echo "$changed_files" | grep -qE "^scripts/(tunnel_watchdog|run_tunnel.*)\.sh$"; then
-            pkill -f 'tunnel_watchdog\.sh' 2>/dev/null || true
+            restart_unit "cloudhost-watchdog" 'tunnel_watchdog\.sh'
         fi
     elif [ "$name" = "nifty-analyzer" ]; then
         if echo "$changed_files" | grep -qE "^requirements\.txt$"; then
@@ -169,7 +180,7 @@ PYMERGE
         fi
         if echo "$changed_files" | grep -qE "^(app\.py|config\.py|requirements\.txt|analysis/|data/[^/]+\.py|templates/|static/)"; then
             needs_restart=1
-            pkill -f "^\./\.venv_linux/bin/.*gunicorn" 2>/dev/null || true
+            restart_unit "nifty-analyzer" "^\./\.venv_linux/bin/.*gunicorn"
         fi
     elif [ "$name" = "avatar-ops" ]; then
         if echo "$changed_files" | grep -qE "^requirements\.txt$"; then
@@ -177,7 +188,7 @@ PYMERGE
         fi
         if echo "$changed_files" | grep -qE "^(server\.py|config\.py|requirements\.txt|engine/|static/|data/queue\.json|data/avatars\.json|WEEK_.*\.md)"; then
             needs_restart=1
-            pkill -f "^\./\.venv_linux/bin/python3 server\.py" 2>/dev/null || true
+            restart_unit "avatar-ops" "^\./\.venv_linux/bin/python3 server\.py"
         fi
     fi
 

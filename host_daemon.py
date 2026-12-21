@@ -17,6 +17,7 @@ Security / honesty model (audit C1, H-4, H-5, H-7):
   map ("real"/"unavailable"), never fabricated fallback numbers.
 """
 
+import gzip
 import hmac
 import json
 import os
@@ -198,6 +199,34 @@ def get_memory_info():
     }, "proc"
 
 
+def _svdir():
+    return os.environ.get("SVDIR", "/data/data/com.termux/files/usr/var/service")
+
+
+def _is_runit_unit(unit):
+    if not unit:
+        return False
+    return os.path.isdir(os.path.join(_svdir(), unit, "supervise"))
+
+
+def get_supervisor_mode():
+    return "runit" if _is_runit_unit("cloudhost-daemon") else "fallback"
+
+
+def _restart_service_unit(unit, pkill_pattern):
+    """Restart service cleanly via runit when supervised, else fallback to pkill."""
+    if unit and _is_runit_unit(unit):
+        try:
+            proc = subprocess.run(
+                ["sv", "restart", unit], capture_output=True, text=True, timeout=12
+            )
+            if proc.returncode == 0:
+                return 0
+        except Exception:
+            pass
+    return _pkill(pkill_pattern)
+
+
 def get_uptime_info():
     """Returns (info_dict, source). Reads CLOCK_BOOTTIME or /proc/uptime."""
     up_secs = None
@@ -217,7 +246,14 @@ def get_uptime_info():
         load_1m = round(l1, 2)
         load_5m = round(l5, 2)
     except Exception:
-        pass
+        try:
+            with open("/proc/loadavg") as f:
+                parts = f.read().split()
+                if len(parts) >= 2:
+                    load_1m = round(float(parts[0]), 2)
+                    load_5m = round(float(parts[1]), 2)
+        except Exception:
+            pass
     if up_secs is None:
         return {
             "uptime_seconds": None,
@@ -327,6 +363,7 @@ def get_service_status():
             "http_status": http_status,
         }
     services["watchdog"] = {"alive": get_watchdog_alive()}
+    services["supervisor"] = get_supervisor_mode()
     tunnels = get_tunnel_processes()
     if tunnels is not None:
         services["tunnels"] = tunnels
@@ -604,10 +641,28 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
+        self._awaiting_request = False
         try:
             self.request.settimeout(15.0)
         except Exception:
             pass
+
+    def handle_one_request(self):
+        self._awaiting_request = True
+        try:
+            return super().handle_one_request()
+        finally:
+            self._awaiting_request = False
+
+    def parse_request(self):
+        self._awaiting_request = False
+        return super().parse_request()
+
+    def log_error(self, format, *args):  # noqa: A002 - stdlib signature
+        # Suppress harmless idle HTTP/1.1 keep-alive socket timeouts between requests.
+        if self._awaiting_request and str(format).startswith("Request timed out:"):
+            return
+        super().log_error(format, *args)
 
     def log_message(self, format, *args):  # noqa: A002 - stdlib signature
         # Suppress repetitive loopback /health 200 chatter so logs stay readable.
@@ -625,6 +680,10 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
 
     def _send(self, status=200, payload=None, raw=None):
         body = raw if raw is not None else json.dumps(payload).encode("utf-8")
+        use_gzip = False
+        if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            body = gzip.compress(body, compresslevel=5)
+            use_gzip = True
         if status >= 400:
             # Close malformed/error streams cleanly before persistent reuse.
             self.close_connection = True
@@ -634,7 +693,10 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Host-Token, Authorization")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Type", "application/json")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if body:
@@ -679,7 +741,15 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 lines = [f"[Log file not yet created: {ALLOWED_LOGS[srv]}]"]
             self._send(200, {"service": srv, "lines": lines})
         elif u.path == "/health":
-            self._send(200, {"status": "ok", "service": "host_daemon"})
+            self._send(200, {"status": "ok", "service": "host_daemon", "supervisor": get_supervisor_mode()})
+        elif u.path == "/":
+            self._send(200, {
+                "status": "ok",
+                "service": "host_daemon",
+                "version": "2.3",
+                "supervisor": get_supervisor_mode(),
+                "endpoints": ["/health", "/api/host/vitals", "/api/host/endpoints", "/api/host/logs", "/api/host/action"],
+            })
         else:
             self._send(404, {"error": "Endpoint not found"})
 
@@ -738,7 +808,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
             return
         action = payload.get("action", "")
         if action == "restart_nifty":
-            _pkill(r"^\./\.venv_linux/bin/.*gunicorn")
+            _restart_service_unit("nifty-analyzer", r"^\./\.venv_linux/bin/.*gunicorn")
             verified = _poll_service("nifty_analyzer")
             self._send(200 if verified else 502, {
                 "status": "ok" if verified else "error",
@@ -747,7 +817,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": verified,
             })
         elif action == "restart_avatar":
-            _pkill(r"^\./\.venv_linux/bin/python3 server\.py")
+            _restart_service_unit("avatar-ops", r"^\./\.venv_linux/bin/python3 server\.py")
             verified = _poll_service("avatar_ops")
             self._send(200 if verified else 502, {
                 "status": "ok" if verified else "error",
@@ -756,11 +826,16 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": verified,
             })
         elif action == "recycle_tunnels":
-            _pkill(r"^cloudflared tunnel")
+            if _is_runit_unit("tunnel-avatar") or _is_runit_unit("tunnel-nifty") or _is_runit_unit("tunnel-daemon"):
+                for t_unit in ("tunnel-avatar", "tunnel-nifty", "tunnel-daemon", "tunnel-named"):
+                    if _is_runit_unit(t_unit):
+                        _restart_service_unit(t_unit, r"^cloudflared tunnel")
+            else:
+                _pkill(r"^cloudflared tunnel")
             self._send(200, {
                 "status": "ok",
                 "action": action,
-                "message": "Cloudflare tunnel recycle signal sent; runner loops will restart them",
+                "message": "Cloudflare tunnel recycle signal sent; supervisor will restart them",
                 "verified": False,
             })
         elif action == "git_sync":
@@ -774,7 +849,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": ok,
             })
         elif action == "restart_watchdog":
-            _pkill(r"tunnel_watchdog\.sh")
+            _restart_service_unit("cloudhost-watchdog", r"tunnel_watchdog\.sh")
             self._send(200, {
                 "status": "ok",
                 "action": action,
@@ -782,7 +857,7 @@ class HostDaemonHandler(BaseHTTPRequestHandler):
                 "verified": True,
             })
         elif action == "restart_sync":
-            _pkill(r"github_auto_deploy\.sh")
+            _restart_service_unit("cloudhost-sync", r"github_auto_deploy\.sh")
             self._send(200, {
                 "status": "ok",
                 "action": action,

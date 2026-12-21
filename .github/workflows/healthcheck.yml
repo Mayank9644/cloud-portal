@@ -23,10 +23,8 @@ jobs:
               echo "no url for $key"; fail=1; continue
             fi
             probe_url="$url"
-            if [ "$key" = "nifty_analyzer_url" ] || [ "$key" = "host_daemon_url" ]; then
+            if [ "$key" = "nifty_analyzer_url" ] || [ "$key" = "host_daemon_url" ] || [ "$key" = "avatar_ops_url" ]; then
               probe_url="$url/health"
-            elif [ "$key" = "avatar_ops_url" ]; then
-              probe_url="$url/api/avatars"
             fi
             code=$(curl -s -o /dev/null --retry 1 --retry-delay 3 -m 10 -w "%{http_code}" "$probe_url" || echo "000")
             echo "$key $probe_url -> $code"

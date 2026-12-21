@@ -210,7 +210,7 @@
     try {
       var res = await fetchWithTimeout(url, {}, limit);
       if (res.type === "opaque") return { status: "unknown", latencyMs: elapsed() };
-      return { status: res.status < 500 ? "online" : "offline", latencyMs: elapsed() };
+      return { status: (res.ok || res.status === 401) ? "online" : "offline", latencyMs: elapsed() };
     } catch (e) {
       try {
         var r2 = await fetchWithTimeout(url, { mode: "no-cors" }, Math.min(4000, limit));

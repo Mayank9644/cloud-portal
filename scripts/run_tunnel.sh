@@ -29,7 +29,7 @@ while true; do
     copytruncate_log "$LOG_FILE.cf"
     echo "[$(date)] Starting tunnel-$SVC (127.0.0.1:$PORT)..." >> "$LOG_FILE"
     START_TS=$(date +%s)
-    cloudflared tunnel --no-autoupdate --protocol http2 --logfile "$LOG_FILE.cf" --url "http://127.0.0.1:$PORT" >> "$LOG_FILE" 2>&1
+    cloudflared tunnel --no-autoupdate --protocol http2 --grace-period 5s --logfile "$LOG_FILE.cf" --url "http://127.0.0.1:$PORT" >> "$LOG_FILE" 2>&1
     END_TS=$(date +%s)
     ELAPSED=$((END_TS - START_TS))
     if [ "$ELAPSED" -gt 120 ]; then BACKOFF=3; fi

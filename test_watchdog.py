@@ -111,6 +111,23 @@ class TestWatchdogProbe(unittest.TestCase):
             self.assertEqual(res.stdout.strip(), "ACQUIRED")
             self.assertFalse(os.path.exists(lock_dir))
 
+    def test_log_tail_since_start_ignores_stale_disconnects(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            lp = os.path.join(td, "tunnel-avatar.log")
+            with open(lp, "w", encoding="utf-8") as f:
+                f.write(
+                    "[Sun] Starting tunnel-avatar\n"
+                    "ERR connection with edge closed\n"
+                    "[Mon] Starting tunnel-avatar (127.0.0.1:8080)...\n"
+                    "INF Registered tunnel connection connIndex=0\n"
+                )
+            script = f'WATCHDOG_SOURCE_ONLY=1 source "{WATCHDOG}" >/dev/null 2>&1; log_tail_since_start "{lp}"'
+            res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("Registered tunnel connection", res.stdout)
+            self.assertNotIn("connection with edge closed", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

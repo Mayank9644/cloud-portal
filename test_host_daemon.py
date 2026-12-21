@@ -350,5 +350,45 @@ class TestBodyValidation(DaemonTestCase):
         self.assertEqual(status, 413)
 
 
+class TestUpgradesAndKeepAlive(DaemonTestCase):
+    def test_root_overview_200(self):
+        status, _, data = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["service"], "host_daemon")
+        self.assertIn("/health", data["endpoints"])
+        self.assertIn("supervisor", data)
+
+    def test_gzip_compression_on_large_logs(self):
+        import gzip
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            log_path = os.path.join(td, "host_daemon.log")
+            with open(log_path, "w", encoding="utf-8") as f:
+                for i in range(60):
+                    f.write(f"INFO sample log line number {i} with repeated telemetry payload\n")
+            with mock.patch.object(host_daemon, "LOG_DIR", td):
+                req = urllib.request.Request(
+                    self.url("/api/host/logs?service=daemon&lines=60"),
+                    headers={"Accept-Encoding": "gzip"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+                    raw = gzip.decompress(resp.read())
+                    data = json.loads(raw.decode("utf-8"))
+                    self.assertEqual(len(data["lines"]), 60)
+
+    def test_idle_keepalive_timeout_suppressed_while_active_timeout_logs(self):
+        handler = host_daemon.HostDaemonHandler.__new__(host_daemon.HostDaemonHandler)
+        handler._awaiting_request = True
+        with mock.patch.object(host_daemon.BaseHTTPRequestHandler, "log_error") as base_err:
+            handler.log_error("Request timed out: %r", TimeoutError("timed out"))
+            self.assertFalse(base_err.called)
+            handler._awaiting_request = False
+            handler.log_error("Request timed out: %r", TimeoutError("timed out"))
+            self.assertTrue(base_err.called)
+
+
 if __name__ == "__main__":
     unittest.main()

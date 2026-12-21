@@ -280,6 +280,9 @@
         <button class="btn outline" onclick="runHostAction('restart_watchdog', 'Restarting Tunnel Watchdog...')">
           🛡️ Restart Watchdog
         </button>
+        <button class="btn outline" onclick="runHostAction('restart_daemon', 'Restarting Host Daemon (:8088)...')">
+          🛰️ Restart Daemon
+        </button>
         <button class="btn outline" onclick="openLogsModal('nifty')">
           📋 Diagnostics &amp; Live Logs
         </button>
@@ -374,6 +377,7 @@
       </div>
       <div class="log-toolbar">
         <input id="log-filter" class="log-input" type="search" placeholder="Filter log lines..." oninput="renderFilteredLogs()" />
+        <button id="btn-errors-only" class="btn outline btn-mini" onclick="toggleErrorsOnly()">🚨 Errors: OFF</button>
         <select id="log-lines" class="log-select" onchange="switchLogTab(currentLogTab)">
           <option value="50">50 lines</option>
           <option value="100" selected>100 lines</option>
@@ -381,6 +385,7 @@
         </select>
         <button id="btn-live-logs" class="btn outline btn-mini" onclick="toggleLiveLogs()">⏱️ Live: OFF</button>
         <button class="btn outline btn-mini" onclick="copyLogLines(this)">📋 Copy</button>
+        <button class="btn outline btn-mini" onclick="downloadLogLines()">⬇ Save</button>
         <span id="log-count" style="font-size:11px;font-family:monospace;color:var(--muted);"></span>
       </div>
       <div class="log-viewport" id="log-viewport">Connecting to host log stream...</div>
@@ -411,11 +416,14 @@
     let logsAbortCtrl = null;
     let rawLogLines = [];
     let liveLogsTimer = null;
+    let errorsOnlyLogs = false;
 
     let swRefreshing = false;
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").then((reg) => reg.update()).catch(() => {});
+        navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+          .then((reg) => reg.update())
+          .catch(() => {});
       });
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         if (!swRefreshing) { swRefreshing = true; window.location.reload(); }
@@ -502,6 +510,9 @@
           const vals = [srv.tunnels.avatar, srv.tunnels.nifty, srv.tunnels.daemon];
           const upCount = vals.filter(Boolean).length;
           daemonText = (upCount === 3 && srv.watchdog.alive ? "🟢 " : "⚠️ ") + "Tunnels " + upCount + "/3" + (srv.watchdog.alive ? "" : " (WD stale)");
+        }
+        if (srv.supervisor && srv.supervisor !== "fallback") {
+          daemonText += " • " + srv.supervisor;
         }
         if (srv.github_sync && srv.github_sync.consecutive_failures > 0) {
           daemonText += " • Sync fail x" + srv.github_sync.consecutive_failures;
@@ -702,20 +713,47 @@
       await runHostAction("git_sync", "↻ Syncing CloudPortal, AvatarOps & Nifty from GitHub...");
     }
 
+    const ERROR_LOG_RE = /\b(error|err|warn|fail|failed|exception|traceback|crit|critical|timeout|429|500|502|503)\b/i;
+
+    function toggleErrorsOnly() {
+      errorsOnlyLogs = !errorsOnlyLogs;
+      const btn = document.getElementById("btn-errors-only");
+      if (btn) {
+        btn.textContent = errorsOnlyLogs ? "🚨 Errors: ON" : "🚨 Errors: OFF";
+        btn.classList.toggle("active-warn", errorsOnlyLogs);
+      }
+      renderFilteredLogs();
+    }
+
     function renderFilteredLogs() {
       const view = document.getElementById("log-viewport");
       const filterEl = document.getElementById("log-filter");
       const countEl = document.getElementById("log-count");
       if (!view) return;
       const needle = (filterEl ? filterEl.value : "").trim().toLowerCase();
-      const matched = needle
-        ? rawLogLines.filter((line) => line.toLowerCase().includes(needle))
-        : rawLogLines;
+      let matched = errorsOnlyLogs ? rawLogLines.filter((line) => ERROR_LOG_RE.test(line)) : rawLogLines;
+      if (needle) {
+        matched = matched.filter((line) => line.toLowerCase().includes(needle));
+      }
       view.textContent = matched.length ? matched.join("\n") : (rawLogLines.length ? "[No lines match filter]" : "No log lines.");
       if (countEl) {
         countEl.textContent = matched.length + " / " + rawLogLines.length + " lines";
       }
       view.scrollTop = view.scrollHeight;
+    }
+
+    function downloadLogLines() {
+      const view = document.getElementById("log-viewport");
+      if (!view) return;
+      const blob = new Blob([view.textContent || ""], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "cloudhost-" + (currentLogTab || "logs") + ".txt";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     async function copyLogLines(btnEl) {
@@ -819,6 +857,19 @@
 
     setInterval(() => { if (!document.hidden) loadLiveEndpoints(false); }, 30000);
     setInterval(() => { if (!document.hidden) refreshHostVitals(false); }, 60000);
+
+    document.addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "Escape") {
+        closeLogsModal();
+      } else if (e.key === "r" || e.key === "R") {
+        manualFullRefresh();
+      } else if (e.key === "l" || e.key === "L") {
+        openLogsModal(currentLogTab);
+      }
+    });
   </script>
 </body>
 </html>

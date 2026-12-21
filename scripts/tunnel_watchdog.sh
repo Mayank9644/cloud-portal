@@ -98,9 +98,10 @@ release_portal_lock() {
 
 restart_local_origin() {
     local svc="$1"
+    local svdir="${SVDIR:-/data/data/com.termux/files/usr/var/service}"
     if [ "$svc" = "daemon" ]; then
         log_msg "[Origin-Healer] Restarting wedged host_daemon (:8088)..."
-        if command -v sv >/dev/null 2>&1 && [ -d "${SVDIR:-/data/data/com.termux/files/usr/var/service}/cloudhost-daemon/supervise" ]; then
+        if command -v sv >/dev/null 2>&1 && [ -d "$svdir/cloudhost-daemon/supervise" ]; then
             sv restart cloudhost-daemon >/dev/null 2>&1 || true
         else
             pkill -f 'host_daemon\.py$' 2>/dev/null || true
@@ -110,10 +111,18 @@ restart_local_origin() {
         fi
     elif [ "$svc" = "avatar" ]; then
         log_msg "[Origin-Healer] Restarting unresponsive AvatarOps (:8080)..."
-        pkill -f '^\./\.venv_linux/bin/python3 server\.py' 2>/dev/null || true
+        if command -v sv >/dev/null 2>&1 && [ -d "$svdir/avatar-ops/supervise" ]; then
+            sv restart avatar-ops >/dev/null 2>&1 || true
+        else
+            pkill -f '^\./\.venv_linux/bin/python3 server\.py' 2>/dev/null || true
+        fi
     elif [ "$svc" = "nifty" ]; then
         log_msg "[Origin-Healer] Restarting unresponsive Nifty Analyzer (:5001)..."
-        pkill -f '^\./\.venv_linux/bin/.*gunicorn' 2>/dev/null || true
+        if command -v sv >/dev/null 2>&1 && [ -d "$svdir/nifty-analyzer/supervise" ]; then
+            sv restart nifty-analyzer >/dev/null 2>&1 || true
+        else
+            pkill -f '^\./\.venv_linux/bin/.*gunicorn' 2>/dev/null || true
+        fi
     fi
 }
 
@@ -140,12 +149,28 @@ is_failure_code() {
 
 recycle_service() {
     # Recycle ONLY this service's cloudflared: its cmdline carries its port.
-    local svc="$1" port
+    # Under runit, stop cleanly before truncating logs so exiting processes cannot
+    # write shutdown lines into fresh logs and re-trigger failure heuristics.
+    local svc="$1" port svdir="${SVDIR:-/data/data/com.termux/files/usr/var/service}"
     if [ "$svc" = "nifty" ]; then port=5001; elif [ "$svc" = "daemon" ]; then port=8088; else port=8080; fi
     log_msg "[Watcher-Healer] Recycling ONLY the $svc tunnel (port $port) after sustained failure."
-    pkill -f "^cloudflared tunnel.*127\.0\.0\.1:$port" 2>/dev/null || true
-    : > "$LOG_DIR/tunnel-$svc.log"
-    : > "$LOG_DIR/tunnel-$svc.log.cf"
+    if command -v sv >/dev/null 2>&1 && [ -d "$svdir/tunnel-$svc/supervise" ]; then
+        sv stop "tunnel-$svc" >/dev/null 2>&1 || true
+        : > "$LOG_DIR/tunnel-$svc.log"
+        : > "$LOG_DIR/tunnel-$svc.log.cf"
+        sv start "tunnel-$svc" >/dev/null 2>&1 || true
+    else
+        pkill -f "^cloudflared tunnel.*127\.0\.0\.1:$port" 2>/dev/null || true
+        sleep 1
+        : > "$LOG_DIR/tunnel-$svc.log"
+        : > "$LOG_DIR/tunnel-$svc.log.cf"
+    fi
+}
+
+log_tail_since_start() {
+    local logfile="$1"
+    [ -f "$logfile" ] || return 0
+    awk '/Starting tunnel-/{buf=""; next} {buf=buf $0 "\n"} END{printf "%s", buf}' "$logfile" 2>/dev/null | tail -n 80
 }
 
 publish_endpoints() {
@@ -333,12 +358,17 @@ main_loop() {
                         if [ -n "$url" ]; then code=$(probe_status_code "$url$path"); fi
                         edge=0
                         unauth=0
-                        if tail -n 80 "$LOG_DIR/tunnel-$svc.log" "$LOG_DIR/tunnel-$svc.log.cf" 2>/dev/null | grep -q "Unauthorized: Tunnel not found"; then
-                            edge=1; unauth=1
-                        elif tail -n 80 "$LOG_DIR/tunnel-$svc.log" "$LOG_DIR/tunnel-$svc.log.cf" 2>/dev/null | grep -q -E "connection with edge closed|Error shutting down control stream"; then
-                            edge=1
+                        if [ -f "$LOG_DIR/tunnel-$svc.log" ] || [ -f "$LOG_DIR/tunnel-$svc.log.cf" ]; then
+                            recent_log="$(log_tail_since_start "$LOG_DIR/tunnel-$svc.log"; tail -n 40 "$LOG_DIR/tunnel-$svc.log.cf" 2>/dev/null || true)"
+                            if echo "$recent_log" | grep -q "Unauthorized: Tunnel not found"; then
+                                edge=1; unauth=1
+                            elif is_failure_code "$code" && echo "$recent_log" | grep -q -E "connection with edge closed|Error shutting down control stream"; then
+                                edge=1
+                            fi
                         fi
 
+                        # Healthy external HTTP beats historical log warnings; only treat tunnel as failing
+                        # when the live public probe fails OR edge disconnect leaves probe unhealthy.
                         failed=0
                         if is_failure_code "$code" || [ "$edge" -eq 1 ]; then failed=1; fi
 
@@ -351,24 +381,24 @@ main_loop() {
                             nifty)
                                 if [ "$failed" -eq 1 ]; then
                                     [ "$FAIL_SINCE_NIFTY" -eq 0 ] && FAIL_SINCE_NIFTY=$NOW
-                                    if [ $((NOW - FAIL_SINCE_NIFTY)) -ge "$threshold" ]; then
-                                        recycle_service nifty; FAIL_SINCE_NIFTY=0; LAST_RECYCLE_TIME=$(date +%s)
+                                    if [ $((NOW - FAIL_SINCE_NIFTY)) -ge "$threshold" ] && [ $((NOW - LAST_RECYCLE_TIME)) -ge "$COOLDOWN_SECONDS" ]; then
+                                        recycle_service nifty; FAIL_SINCE_NIFTY=0; LAST_RECYCLE_TIME=$(date +%s); NOW=$LAST_RECYCLE_TIME
                                     fi
                                 else FAIL_SINCE_NIFTY=0; fi
                                 ;;
                             avatar)
                                 if [ "$failed" -eq 1 ]; then
                                     [ "$FAIL_SINCE_AVATAR" -eq 0 ] && FAIL_SINCE_AVATAR=$NOW
-                                    if [ $((NOW - FAIL_SINCE_AVATAR)) -ge "$threshold" ]; then
-                                        recycle_service avatar; FAIL_SINCE_AVATAR=0; LAST_RECYCLE_TIME=$(date +%s)
+                                    if [ $((NOW - FAIL_SINCE_AVATAR)) -ge "$threshold" ] && [ $((NOW - LAST_RECYCLE_TIME)) -ge "$COOLDOWN_SECONDS" ]; then
+                                        recycle_service avatar; FAIL_SINCE_AVATAR=0; LAST_RECYCLE_TIME=$(date +%s); NOW=$LAST_RECYCLE_TIME
                                     fi
                                 else FAIL_SINCE_AVATAR=0; fi
                                 ;;
                             daemon)
                                 if [ "$failed" -eq 1 ]; then
                                     [ "$FAIL_SINCE_DAEMON" -eq 0 ] && FAIL_SINCE_DAEMON=$NOW
-                                    if [ $((NOW - FAIL_SINCE_DAEMON)) -ge "$threshold" ]; then
-                                        recycle_service daemon; FAIL_SINCE_DAEMON=0; LAST_RECYCLE_TIME=$(date +%s)
+                                    if [ $((NOW - FAIL_SINCE_DAEMON)) -ge "$threshold" ] && [ $((NOW - LAST_RECYCLE_TIME)) -ge "$COOLDOWN_SECONDS" ]; then
+                                        recycle_service daemon; FAIL_SINCE_DAEMON=0; LAST_RECYCLE_TIME=$(date +%s); NOW=$LAST_RECYCLE_TIME
                                     fi
                                 else FAIL_SINCE_DAEMON=0; fi
                                 ;;
