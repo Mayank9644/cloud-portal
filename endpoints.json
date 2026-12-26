@@ -1,0 +1,8 @@
+{
+  "avatar_ops_url": "https://geological-beta-published-nancy.trycloudflare.com",
+  "nifty_analyzer_url": "https://significantly-diagram-heat-illustration.trycloudflare.com",
+  "host_daemon_url": "https://leonard-heart-dui-sas.trycloudflare.com",
+  "vitals": {"status": "online", "device": "Samsung Galaxy Z Fold3 5G (SM-F926N)", "battery": {"capacity_pct": 88, "status": "DISCHARGING", "temperature_c": 28.7, "is_ac_power": false}, "memory": {"total_mb": 11357, "used_mb": 10195, "free_mb": 1162, "used_pct": 89.8, "swap_total_mb": 4095, "swap_used_mb": 3945}, "storage": {"total_gb": 221.9, "free_gb": 103.1, "used_pct": 53.5}, "system": {"uptime_seconds": 216569, "uptime_display": "2d 12h 9m", "load_1m": null, "load_5m": null}, "services": {"nifty_analyzer": {"port": 5001, "alive": true, "tcp_alive": true, "http_status": 200}, "avatar_ops": {"port": 8080, "alive": true, "tcp_alive": true, "http_status": 200}, "watchdog": {"alive": true}, "supervisor": "runit", "tunnels": {"avatar": true, "nifty": true, "daemon": true}, "github_sync": {"autosync_enabled": true, "consecutive_failures": 0}}, "repos": {"cloud_portal": {"commit": "5ba94a8"}, "avatar_ops": {"commit": "2d97ee3"}, "nifty_analyzer": {"commit": "b701daa"}}, "autosync_enabled": true, "app_telemetry": {"avatar_ops": {"scheduler_running": true, "pending_posts": 3, "published_posts": 21, "failed_posts": 0, "is_sleep_mode": true, "safety_profile": "ultra_safe"}, "nifty_analyzer": {"session": "CLOSED", "is_open": false}}, "warning": null, "sources": {"battery": "real", "battery_via": "termux-api", "memory": "real", "storage": "real", "uptime": "real"}, "timestamp": 1798250162},
+  "host": "Samsung Galaxy Z Fold3 5G (SM-F926N) - 24/7 Cloud Host",
+  "updated_at": "2026-12-26 07:25:59 IST"
+}
